@@ -9,6 +9,7 @@ using RedFox.Imaging.Formats.Png;
 using RedFox.Imaging.Formats.Tga;
 using RedFox.Imaging.Formats.Tiff;
 using RedFox.Imaging.IO;
+using RedFox.Imaging.Formats.RedFoxImage;
 
 namespace RedFox.Imaging.Formats;
 
@@ -26,6 +27,7 @@ public static class BuiltInImageFormats
     {
         ArgumentNullException.ThrowIfNull(manager);
 
+        manager.Register(new RedFoxImageTranslator());
         manager.Register(new BmpImageTranslator());
         manager.Register(new DdsImageTranslator());
         manager.Register(new ExrImageTranslator());
