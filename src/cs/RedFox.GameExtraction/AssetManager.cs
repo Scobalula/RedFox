@@ -1225,6 +1225,28 @@ public sealed class AssetManager
             ValidateAssets(source.Assets);
             sourceRegistrationAttempted = true;
             RegisterSource(source, request);
+
+            GameExtractionConfiguration configuration = new();
+            foreach (Asset asset in source.Assets)
+            {
+                asset.Handler ??= FindHandler(asset, configuration);
+
+                if (asset.Handler?.GetMetadata(asset) is not { } metadata)
+                {
+                    continue;
+                }
+
+                var merged = new Dictionary<string, object?>(asset.Metadata, StringComparer.OrdinalIgnoreCase);
+
+                foreach (var pair in metadata)
+                {
+                    merged[pair.Key] = pair.Value;
+                }
+
+                asset.Metadata		= merged;
+                asset.Information	= string.Join(", ", metadata.Select(pair => $"{pair.Key}: {pair.Value}"));
+            }
+
             SourceMounted?.Invoke(this, new SourceEventArgs(source));
 
             Logger.LogInformation("Mounted source {Source} with {AssetCount} assets in {ElapsedMilliseconds} ms", source.Name, source.Assets.Count, stopwatch.Elapsed.TotalMilliseconds);

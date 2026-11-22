@@ -14,6 +14,13 @@ public interface IAssetHandler
     bool CanHandle(Asset asset, GameExtractionConfiguration configuration);
 
     /// <summary>
+    /// Reads metadata describing an asset.
+    /// </summary>
+    /// <param name="asset">The asset to describe.</param>
+    /// <returns>The asset metadata, or <see langword="null"/>.</returns>
+    IReadOnlyDictionary<string, object?>? GetMetadata(Asset asset) => null;
+
+    /// <summary>
     /// Reads an asset for preview or export.
     /// </summary>
     /// <param name="asset">The asset to read.</param>

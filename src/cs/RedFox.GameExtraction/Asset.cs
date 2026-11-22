@@ -9,14 +9,12 @@ public class Asset
 {
     private static readonly Dictionary<string, object?> EmptyMetadata = new(StringComparer.OrdinalIgnoreCase);
 
-    private readonly string? _information;
-
     /// <summary>
     /// Gets the mounted source that owns the asset when available.
     /// </summary>
     public IAssetSource? Owner { get; private set; }
 
-    public IAssetHandler? Handler { get; init; }
+    public IAssetHandler? Handler { get; set; }
 
     public string? ThumbnailKey { get; init; }
 
@@ -38,7 +36,7 @@ public class Asset
     /// <summary>
     /// Gets optional secondary information describing the asset.
     /// </summary>
-    public virtual string? Information => _information;
+    public virtual string? Information { get; set; }
 
     /// <summary>
     /// Gets the source-specific value used by handlers to access raw asset data.
@@ -48,7 +46,7 @@ public class Asset
     /// <summary>
     /// Gets source-specific metadata associated with the asset.
     /// </summary>
-    public IReadOnlyDictionary<string, object?> Metadata { get; }
+    public IReadOnlyDictionary<string, object?> Metadata { get; set; }
 
     /// <summary>
     /// Gets optional loader-defined data that consumers such as custom asset comparers can inspect.
@@ -130,12 +128,12 @@ public class Asset
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentException.ThrowIfNullOrWhiteSpace(type);
 
-        Name = name;
-        Type = type;
-        Category = category;
-        DataSource = dataSource;
-        _information = information;
-        Metadata = metadata is null
+        Name			= name;
+        Type			= type;
+        Category		= category;
+        DataSource		= dataSource;
+        Information		= information;
+        Metadata		= metadata is null
             ? EmptyMetadata
             : new Dictionary<string, object?>(metadata, StringComparer.OrdinalIgnoreCase);
         UserData = userData;

@@ -68,6 +68,9 @@ public abstract class TextureHandler : IAssetHandler, ITextureLoader
     public abstract bool CanHandle(Asset asset, GameExtractionConfiguration configuration);
 
     /// <inheritdoc/>
+    public virtual IReadOnlyDictionary<string, object?>? GetMetadata(Asset asset) => null;
+
+    /// <inheritdoc/>
     public abstract Image Load(Texture texture, ImageTranslatorManager translatorManager, MipType mipType);
 
     /// <summary>
