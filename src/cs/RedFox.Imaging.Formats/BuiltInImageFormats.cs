@@ -6,6 +6,7 @@ using RedFox.Imaging.Formats.Hdr;
 using RedFox.Imaging.Formats.Jpeg;
 using RedFox.Imaging.Formats.Ktx;
 using RedFox.Imaging.Formats.Png;
+using RedFox.Imaging.Formats.Qoi;
 using RedFox.Imaging.Formats.Tga;
 using RedFox.Imaging.Formats.Tiff;
 using RedFox.Imaging.IO;
@@ -35,6 +36,7 @@ public static class BuiltInImageFormats
         manager.Register(new JpegImageTranslator());
         manager.Register(new KtxImageTranslator());
         manager.Register(new PngImageTranslator());
+        manager.Register(new QoiImageTranslator());
         manager.Register(new TgaImageTranslator());
         manager.Register(new TiffImageTranslator());
     }
