@@ -39,16 +39,16 @@ public static class FbxDocumentIO
     /// </summary>
     /// <param name="stream">The destination stream.</param>
     /// <param name="document">The document to write.</param>
-    /// <param name="format">The target FBX format.</param>
-    public static void Write(Stream stream, FbxDocument document, FbxFormat format)
+    /// <param name="ascii">Whether or not to write ascii.</param>
+    public static void Write(Stream stream, FbxDocument document, bool ascii)
     {
-        if (format == FbxFormat.Binary)
+        if (ascii)
         {
-            FbxBinarySerializer.Write(stream, document);
+            FbxAsciiSerializer.Write(stream, document);
         }
         else
         {
-            FbxAsciiSerializer.Write(stream, document);
+            FbxBinarySerializer.Write(stream, document);
         }
     }
 }

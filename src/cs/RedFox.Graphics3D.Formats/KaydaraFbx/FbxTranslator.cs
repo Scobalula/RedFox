@@ -48,22 +48,6 @@ public sealed class FbxTranslator : SceneTranslator
     public override void Write(Scene scene, Stream stream, SceneTranslationContext context, CancellationToken? token)
     {
         FbxDocument document = FbxSceneExporter.Export(context.GetSelection(scene), WriteOptions, context.TargetDirectoryPath);
-        FbxDocumentIO.Write(stream, document, ResolveWriteFormat(context));
-    }
-
-    /// <summary>
-    /// Resolves the encoding for a write, choosing ASCII when <see cref="WriteAsciiOption"/> is set or the target name ends with <c>.ascii.fbx</c>.
-    /// </summary>
-    /// <param name="context">The translation context of the write.</param>
-    /// <returns>The encoding to write.</returns>
-    public FbxFormat ResolveWriteFormat(SceneTranslationContext context)
-    {
-        if (context.Options.Get<bool>(WriteAsciiOption))
-            return FbxFormat.Ascii;
-
-        if (context.Name.EndsWith(".ascii", StringComparison.OrdinalIgnoreCase) || context.TargetFilePath?.EndsWith(".ascii.fbx", StringComparison.OrdinalIgnoreCase) == true)
-            return FbxFormat.Ascii;
-
-        return WriteOptions.Format;
+        FbxDocumentIO.Write(stream, document, context.Options.Get<bool>(WriteAsciiOption));
     }
 }
