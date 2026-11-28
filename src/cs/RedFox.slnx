@@ -52,6 +52,7 @@
   </Folder>
   <Project Path="RedFox.Avalonia.CodeEditor/RedFox.Avalonia.CodeEditor.csproj" />
   <Project Path="RedFox.Avalonia.Themes/RedFox.Avalonia.Themes.csproj" />
+  <Project Path="RedFox.UI/RedFox.UI.csproj" />
   <Project Path="RedFox.Cryptography.MurMur3/RedFox.Cryptography.MurMur3.csproj" />
   <Project Path="RedFox.IO.ProcessMemory/RedFox.IO.ProcessMemory.csproj" />
   <Project Path="RedFox.IO/RedFox.IO.csproj" />
