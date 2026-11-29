@@ -25,7 +25,7 @@ public class SeanimTranslator : SceneTranslator
     public override IReadOnlyList<string> Extensions => [".seanim"];
 
     /// <inheritdoc/>
-    public override SceneTranslatorContent Content => SceneTranslatorContent.Animation;
+    public override SceneTranslatorContent Content => SceneTranslatorContent.Animation | SceneTranslatorContent.RawAnimation;
 
     /// <inheritdoc/>
     public override ReadOnlySpan<byte> MagicValue => "SEAnim"u8;

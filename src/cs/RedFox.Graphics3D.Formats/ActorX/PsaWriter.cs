@@ -38,7 +38,12 @@ public sealed class PsaWriter
 
         var bones = selection.GetDescendants<SkeletonBone>();
         if (bones.Length == 0)
+        {
+            if (animation.Tracks.Any(track => IsRelativeOrWorld(track.TranslationCurve) || IsRelativeOrWorld(track.RotationCurve) || IsRelativeOrWorld(track.ScaleCurve)))
+                throw new InvalidDataException($"Cannot write animation '{animation.Name}' as PSA without its skeleton because it has relative or world-space tracks. Export it to SEAnim or Cast.");
+
             bones = Array.ConvertAll([.. animation.Tracks], static track => new SkeletonBone(track.Name));
+        }
 
         SceneNode[] boneNodes = Array.ConvertAll(bones, static bone => (SceneNode)bone);
 
@@ -101,4 +106,6 @@ public sealed class PsaWriter
             }
         }
     }
+
+    private static bool IsRelativeOrWorld(AnimationCurve? curve) => curve is not null && (curve.TransformType is TransformType.Relative or TransformType.Additive || curve.TransformSpace == TransformSpace.World);
 }

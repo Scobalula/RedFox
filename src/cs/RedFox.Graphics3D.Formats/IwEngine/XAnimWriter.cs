@@ -71,6 +71,9 @@ internal static class XAnimWriter
                 }
                 else
                 {
+                    if (!IsAbsoluteWorld(track.TranslationCurve) || !IsAbsoluteWorld(track.RotationCurve))
+                        throw new InvalidDataException($"Cannot write track '{track.Name}' as XAnim because the scene has no bone for it and XAnim needs absolute world-space tracks. Export it to SEAnim or Cast.");
+
                     if (track.TranslationCurve is { KeyFrameCount: > 0 } translationCurve)
                     {
                         translation = translationCurve.SampleVector3(frame);
@@ -209,4 +212,6 @@ internal static class XAnimWriter
         TransformType.Additive => Quaternion.Normalize(bindRotation * Quaternion.Slerp(Quaternion.Identity, value, blendWeight)),
         _ => Quaternion.Normalize(value)
     };
+
+    private static bool IsAbsoluteWorld(AnimationCurve? curve) => curve is null || curve.KeyFrameCount == 0 || (curve.TransformSpace == TransformSpace.World && curve.TransformType is not (TransformType.Relative or TransformType.Additive));
 }

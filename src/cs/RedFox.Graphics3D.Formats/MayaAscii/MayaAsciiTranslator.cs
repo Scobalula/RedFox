@@ -12,6 +12,26 @@ public sealed class MayaAsciiTranslator : SceneTranslator
     /// </summary>
     public MayaAsciiWriteOptions WriteOptions { get; set; } = new();
 
+    /// <summary>
+    /// The <see cref="SceneTranslatorOptions"/> key that overrides <see cref="MayaAsciiWriteOptions.LinearUnit"/>.
+    /// </summary>
+    public const string LinearUnitOption = "MayaAscii.LinearUnit";
+
+    /// <summary>
+    /// The <see cref="SceneTranslatorOptions"/> key that overrides <see cref="MayaAsciiWriteOptions.AngularUnit"/>.
+    /// </summary>
+    public const string AngularUnitOption = "MayaAscii.AngularUnit";
+
+    /// <summary>
+    /// The <see cref="SceneTranslatorOptions"/> key that overrides <see cref="MayaAsciiWriteOptions.TimeUnit"/>.
+    /// </summary>
+    public const string TimeUnitOption = "MayaAscii.TimeUnit";
+
+    /// <summary>
+    /// The <see cref="SceneTranslatorOptions"/> key that overrides <see cref="MayaAsciiWriteOptions.UpAxis"/>.
+    /// </summary>
+    public const string UpAxisOption = "MayaAscii.UpAxis";
+
     /// <inheritdoc/>
     public override string Name => "MayaASCII";
 
@@ -49,10 +69,10 @@ public sealed class MayaAsciiTranslator : SceneTranslator
 
         MayaAsciiWriteOptions writeOptions = new()
         {
-            LinearUnit = WriteOptions.LinearUnit,
-            AngularUnit = WriteOptions.AngularUnit,
-            TimeUnit = WriteOptions.TimeUnit,
-            UpAxis = WriteOptions.UpAxis,
+            LinearUnit = context.Options.TryGet(LinearUnitOption, out string? linearUnit) && Enum.TryParse(linearUnit, true, out MayaLinearUnit parsedLinearUnit) ? parsedLinearUnit : WriteOptions.LinearUnit,
+            AngularUnit = context.Options.TryGet(AngularUnitOption, out string? angularUnit) && Enum.TryParse(angularUnit, true, out MayaAngularUnit parsedAngularUnit) ? parsedAngularUnit : WriteOptions.AngularUnit,
+            TimeUnit = context.Options.TryGet(TimeUnitOption, out string? timeUnit) && Enum.TryParse(timeUnit, true, out MayaTimeUnit parsedTimeUnit) ? parsedTimeUnit : WriteOptions.TimeUnit,
+            UpAxis = context.Options.TryGet(UpAxisOption, out string? upAxis) && Enum.TryParse(upAxis, true, out MayaUpAxis parsedUpAxis) ? parsedUpAxis : WriteOptions.UpAxis,
             WriteAnimations = WriteOptions.WriteAnimations,
             WriteMaterials = WriteOptions.WriteMaterials,
             WriteNormals = WriteOptions.WriteNormals,
