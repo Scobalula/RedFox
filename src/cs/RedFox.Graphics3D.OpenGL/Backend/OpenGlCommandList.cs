@@ -62,6 +62,7 @@ internal sealed class OpenGlCommandList : ICommandList, IDisposable
     private SkinningMode _skinningMode = SkinningMode.Linear;
     private bool _useViewBasedLighting;
     private bool _useFlatShading;
+    private MaterialChannel _materialChannel;
     private uint _vertexArrayHandle;
     private int _vertexInputCount;
 
@@ -99,6 +100,7 @@ internal sealed class OpenGlCommandList : ICommandList, IDisposable
         _skinningMode = SkinningMode.Linear;
         _useViewBasedLighting = false;
         _useFlatShading = false;
+        _materialChannel = MaterialChannel.Lit;
         _probeCapture = false;
         _environmentMap = null;
         _context.Gl.DepthMask(true);
@@ -231,6 +233,14 @@ internal sealed class OpenGlCommandList : ICommandList, IDisposable
     {
         ThrowIfDisposed();
         _useFlatShading = enabled;
+        ApplySceneStateToCurrentProgram();
+    }
+
+    /// <inheritdoc/>
+    public void SetMaterialChannel(MaterialChannel channel)
+    {
+        ThrowIfDisposed();
+        _materialChannel = channel;
         ApplySceneStateToCurrentProgram();
     }
 
@@ -716,6 +726,7 @@ internal sealed class OpenGlCommandList : ICommandList, IDisposable
         graphicsProgram.SetInt("SkinningMode", (int)_skinningMode);
         graphicsProgram.SetInt("UseViewBasedLighting", _useViewBasedLighting ? 1 : 0);
         graphicsProgram.SetInt("UseFlatShading", _useFlatShading ? 1 : 0);
+        graphicsProgram.SetInt("MaterialChannel", (int)_materialChannel);
         graphicsProgram.SetInt("HasEnvironmentMap", _environmentMap is null ? 0 : 1);
 
         if (_environmentMap is not null)

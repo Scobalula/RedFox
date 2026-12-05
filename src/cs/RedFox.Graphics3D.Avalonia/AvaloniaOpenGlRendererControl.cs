@@ -61,6 +61,11 @@ public sealed class AvaloniaOpenGlRendererControl : OpenGlControlBase, ICustomHi
     public static readonly StyledProperty<bool> UseFlatShadingProperty = AvaloniaProperty.Register<AvaloniaOpenGlRendererControl, bool>(nameof(UseFlatShading));
 
     /// <summary>
+    /// Defines the <see cref="MaterialChannel"/> property.
+    /// </summary>
+    public static readonly StyledProperty<MaterialChannel> MaterialChannelProperty = AvaloniaProperty.Register<AvaloniaOpenGlRendererControl, MaterialChannel>(nameof(MaterialChannel));
+
+    /// <summary>
     /// Defines the <see cref="WireframeMode"/> property.
     /// </summary>
     public static readonly StyledProperty<WireframeMode> WireframeModeProperty = AvaloniaProperty.Register<AvaloniaOpenGlRendererControl, WireframeMode>(nameof(WireframeMode));
@@ -129,6 +134,7 @@ public sealed class AvaloniaOpenGlRendererControl : OpenGlControlBase, ICustomHi
         ClearColorProperty.Changed.AddClassHandler<AvaloniaOpenGlRendererControl>((control, _) => control.ApplyRendererProperties());
         UseViewBasedLightingProperty.Changed.AddClassHandler<AvaloniaOpenGlRendererControl>((control, _) => control.ApplyRendererProperties());
         UseFlatShadingProperty.Changed.AddClassHandler<AvaloniaOpenGlRendererControl>((control, _) => control.ApplyRendererProperties());
+        MaterialChannelProperty.Changed.AddClassHandler<AvaloniaOpenGlRendererControl>((control, _) => control.ApplyRendererProperties());
         ShowNormalsProperty.Changed.AddClassHandler<AvaloniaOpenGlRendererControl>((control, _) => control.ApplyRendererProperties());
         WireframeModeProperty.Changed.AddClassHandler<AvaloniaOpenGlRendererControl>((control, _) => control.ApplyRendererProperties());
         WireframeColorProperty.Changed.AddClassHandler<AvaloniaOpenGlRendererControl>((control, _) => control.ApplyRendererProperties());
@@ -220,6 +226,15 @@ public sealed class AvaloniaOpenGlRendererControl : OpenGlControlBase, ICustomHi
     {
         get => GetValue(UseFlatShadingProperty);
         set => SetValue(UseFlatShadingProperty, value);
+    }
+
+    /// <summary>
+    /// Gets or sets which material channel surfaces are drawn with.
+    /// </summary>
+    public MaterialChannel MaterialChannel
+    {
+        get => GetValue(MaterialChannelProperty);
+        set => SetValue(MaterialChannelProperty, value);
     }
 
     /// <summary>
@@ -536,6 +551,7 @@ public sealed class AvaloniaOpenGlRendererControl : OpenGlControlBase, ICustomHi
         _renderer.ClearColor				= ClearColor;
         _renderer.UseViewBasedLighting		= UseViewBasedLighting;
         _renderer.UseFlatShading			= UseFlatShading;
+        _renderer.MaterialChannel			= MaterialChannel;
         _renderer.WireframeMode				= WireframeMode;
         _renderer.WireframeColor			= WireframeColor;
         _renderer.ShowNormals				= ShowNormals;

@@ -45,6 +45,9 @@ internal sealed class MaterialRenderHandle(IGraphicsDevice graphicsDevice, Mater
     /// <inheritdoc/>
     public override RenderHandleFlags Flags => RenderHandleFlags.SubHandle;
 
+    /// <inheritdoc/>
+    public override bool HasPendingUploads => _textureSlots.Any(slot => slot.Handle?.HasPendingUploads == true);
+
     /// <summary>
     /// Returns whether this handle belongs to the supplied graphics device.
     /// </summary>

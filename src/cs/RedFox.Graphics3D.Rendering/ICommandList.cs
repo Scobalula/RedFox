@@ -93,6 +93,12 @@ public interface ICommandList
     /// <param name="enabled">Whether flat shading is enabled.</param>
     void SetUseFlatShading(bool enabled);
 
+    /// <summary>
+    /// Sets which material channel surfaces are drawn with.
+    /// </summary>
+    /// <param name="channel">The channel to draw.</param>
+    void SetMaterialChannel(MaterialChannel channel);
+
     void SetEnvironmentMap(IGpuTexture? texture, int mipLevels, float intensity);
 
     void SetGlobalTexture(string name, IGpuTexture? texture);

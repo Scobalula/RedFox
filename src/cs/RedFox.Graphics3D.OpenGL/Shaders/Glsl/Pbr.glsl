@@ -10,6 +10,7 @@ uniform vec3 LightColors[MAX_LIGHTS];
 uniform vec3 CameraPosition;
 uniform int UseViewBasedLighting;
 uniform int UseFlatShading;
+uniform int MaterialChannel;
 uniform int UVLayerCount;
 uniform int DepthPrepass;
 uniform int AlphaToCoverage;
@@ -543,6 +544,19 @@ void WriteColor(vec3 surfaceColor, vec3 litColor, float opacity)
 #endif
 }
 
+vec3 ReadChannelColor(Surface surface)
+{
+    switch (MaterialChannel)
+    {
+        case 1: return LinearToSrgb(clamp(surface.albedo, 0.0, 1.0));
+        case 2: return surface.normal * 0.5 + 0.5;
+        case 3: return vec3(surface.roughness);
+        case 4: return LinearToSrgb(clamp(surface.specularColor, 0.0, 1.0));
+        case 5: return vec3(surface.occlusion);
+        default: return LinearToSrgb(clamp(surface.emission, 0.0, 1.0));
+    }
+}
+
 void main()
 {
     vec2 uv = TextureCoordinate * TextureTiling;
@@ -592,6 +606,13 @@ void main()
     WriteColor(unlitColor, unlitColor, opacity);
 #else
     Surface surface = ReadSurface(uv, albedo, emission);
+    if (MaterialChannel != 0)
+    {
+        vec3 channelColor = ReadChannelColor(surface);
+        WriteColor(channelColor, channelColor, opacity);
+        return;
+    }
+
     Lighting lighting = ShadeSurface(surface);
     if (ProbeCapture != 0)
     {

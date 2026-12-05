@@ -131,6 +131,11 @@ public sealed class SceneRenderer : IDisposable
     public bool UseFlatShading { get; set; }
 
     /// <summary>
+    /// Gets or sets which material channel surfaces are drawn with.
+    /// </summary>
+    public MaterialChannel MaterialChannel { get; set; }
+
+    /// <summary>
     /// Gets or sets how mesh wireframes are drawn.
     /// </summary>
     public WireframeMode WireframeMode { get; set; }
@@ -358,6 +363,7 @@ public sealed class SceneRenderer : IDisposable
         _commandList.SetAmbientColor(AmbientColor);
         _commandList.SetUseViewBasedLighting(UseViewBasedLighting);
         _commandList.SetUseFlatShading(UseFlatShading);
+        _commandList.SetMaterialChannel(MaterialChannel);
         _commandList.SetSkinningMode(SkinningMode);
         _commandList.ResetLights(FallbackLightDirection, FallbackLightColor, FallbackLightIntensity);
 

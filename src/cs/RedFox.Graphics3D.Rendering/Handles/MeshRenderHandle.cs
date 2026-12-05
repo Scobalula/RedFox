@@ -64,7 +64,7 @@ internal sealed class MeshRenderHandle(IGraphicsDevice graphicsDevice, Mesh mesh
     /// <inheritdoc/>
     public override bool RequiresPerFrameUpdate => true;
 
-    public override bool HasPendingUploads => !_isReadyToRender;
+    public override bool HasPendingUploads => !_isReadyToRender || _materialHandles.Any(handle => handle.HasPendingUploads);
 
     private DataBuffer? SampledTangents => Owner.Tangents is DataBuffer<float> { ValueCount: 1, ComponentCount: 4 } ? Owner.Tangents : null;
 

@@ -265,6 +265,13 @@ public sealed unsafe class D3D11CommandList : ICommandList, IDisposable
     }
 
     /// <inheritdoc/>
+    public void SetMaterialChannel(MaterialChannel channel)
+    {
+        ThrowIfDisposed();
+        SetUniformInt("MaterialChannel", (int)channel);
+    }
+
+    /// <inheritdoc/>
     public void SetEnvironmentMap(IGpuTexture? texture, int mipLevels, float intensity)
     {
         ThrowIfDisposed();
