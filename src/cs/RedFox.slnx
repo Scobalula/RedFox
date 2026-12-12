@@ -27,15 +27,6 @@
     <Project Path="RedFox.Compression.ZStandard/RedFox.Compression.ZStandard.csproj" />
     <Project Path="RedFox.Compression/RedFox.Compression.csproj" />
   </Folder>
-  <Folder Name="/GameExtraction/">
-    <Project Path="RedFox.GameExtraction.CommandLine/RedFox.GameExtraction.CommandLine.csproj" />
-    <Project Path="RedFox.GameExtraction.HashBuilder/RedFox.GameExtraction.HashBuilder.csproj" />
-    <Project Path="RedFox.GameExtraction.Hashing/RedFox.GameExtraction.Hashing.csproj" />
-    <Project Path="RedFox.GameExtraction.Mcp/RedFox.GameExtraction.Mcp.csproj" />
-    <Project Path="RedFox.GameExtraction.Tests/RedFox.GameExtraction.Tests.csproj" />
-    <Project Path="RedFox.GameExtraction.UI/RedFox.GameExtraction.UI.csproj" />
-    <Project Path="RedFox.GameExtraction/RedFox.GameExtraction.csproj" />
-  </Folder>
   <Folder Name="/Graphics3D/">
     <Project Path="RedFox.Graphics3D.Avalonia/RedFox.Graphics3D.Avalonia.csproj" />
     <Project Path="RedFox.Graphics3D.D3D11/RedFox.Graphics3D.D3D11.csproj" />
