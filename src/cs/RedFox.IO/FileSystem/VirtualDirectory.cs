@@ -299,10 +299,10 @@ public sealed class VirtualDirectory
 
     private static string GetSafeFileName(string name) => name.IndexOfAny(InvalidFileNameChars) < 0 ? name : string.Join('_', name.Split(InvalidFileNameChars));
 
-    public VirtualDirectory AddDirectory(string v)
+    public VirtualDirectory AddDirectory(string name)
     {
-        var directory = new VirtualDirectory(this, v, _syncRoot);
-        _directories[v] = directory;
+        var directory = new VirtualDirectory(this, name, _syncRoot);
+        _directories[name] = directory;
         return directory;
     }
 
