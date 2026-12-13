@@ -7,11 +7,18 @@ internal sealed class DepthPrepass(IGraphicsDevice graphicsDevice, IReadOnlyList
     private const string SceneDepthMapName = "SceneDepthMap";
 
     private IGpuTexture?		_depthTexture;
+    private IGpuTexture?		_surfaceTexture;
     private IGpuRenderTarget?	_renderTarget;
     private int					_width	= 1;
     private int					_height	= 1;
 
     public override RenderPassPhase Phase => RenderPassPhase.Prepass;
+
+    public bool CaptureSurfaces { get; set; }
+
+    public IGpuTexture? DepthTexture => _depthTexture;
+
+    public IGpuTexture? SurfaceTexture => _surfaceTexture;
 
     public override void Resize(int width, int height)
     {
@@ -29,10 +36,16 @@ internal sealed class DepthPrepass(IGraphicsDevice graphicsDevice, IReadOnlyList
         ICommandList	commandList	= context.GetRequired<ICommandList>();
         CameraView		view		= context.View;
 
+        if (_renderTarget is not null && CaptureSurfaces != (_surfaceTexture is not null))
+        {
+            ReleaseTargets();
+        }
+
         if (_renderTarget is null)
         {
             _depthTexture	= graphicsDevice.CreateTexture(_width, _height, ImageFormat.D32Float, TextureUsage.DepthStencil | TextureUsage.Sampled);
-            _renderTarget	= graphicsDevice.CreateRenderTarget(null, _depthTexture);
+            _surfaceTexture	= CaptureSurfaces ? graphicsDevice.CreateTexture(_width, _height, ImageFormat.R32G32B32A32Float, TextureUsage.RenderTarget | TextureUsage.Sampled) : null;
+            _renderTarget	= graphicsDevice.CreateRenderTarget(_surfaceTexture, _depthTexture);
         }
 
         commandList.SetViewport(_width, _height);
@@ -53,5 +66,7 @@ internal sealed class DepthPrepass(IGraphicsDevice graphicsDevice, IReadOnlyList
         _renderTarget = null;
         _depthTexture?.Dispose();
         _depthTexture = null;
+        _surfaceTexture?.Dispose();
+        _surfaceTexture = null;
     }
 }

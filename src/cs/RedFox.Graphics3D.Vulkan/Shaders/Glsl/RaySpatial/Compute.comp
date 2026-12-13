@@ -1,0 +1,81 @@
+#version 460
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+#include "RayTracingCommon.glsl"
+
+const float Kernel[2] = float[](0.5, 0.25);
+const float PlaneDistanceTolerance = 0.005;
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(pixel, Resolution.xy)))
+    {
+        return;
+    }
+
+    vec4 centerDiffuse = texelFetch(InDiffuse, pixel, 0);
+    vec4 centerSpecular = texelFetch(InSpecular, pixel, 0);
+    vec4 centerShadow = texelFetch(InShadow, pixel, 0);
+    float depth = texelFetch(DepthMap, pixel, 0).r;
+    if (depth >= 1.0)
+    {
+        imageStore(OutDiffuse, pixel, centerDiffuse);
+        imageStore(OutSpecular, pixel, centerSpecular);
+        imageStore(OutShadow, pixel, centerShadow);
+        return;
+    }
+
+    vec4 surface = texelFetch(SurfaceMap, pixel, 0);
+    vec3 normal = DecodeNormal(surface);
+    vec3 position = ReconstructPosition(pixel, depth);
+    float planeTolerance = PlaneDistanceTolerance * length(CameraPosition.xyz - position);
+    float roughness = DecodeRoughness(surface);
+    float diffuseSigma = 4.0 / sqrt(centerDiffuse.a);
+    float specularSigma = 4.0 / sqrt(centerSpecular.a);
+    float specularStep = float(Step) * clamp(roughness * 2.0, 0.0, 1.0);
+
+    vec3 diffuseSum = vec3(0.0);
+    vec3 specularSum = vec3(0.0);
+    vec4 shadowSum = vec4(0.0);
+    float diffuseWeight = 0.0;
+    float specularWeight = 0.0;
+    float shadowWeight = 0.0;
+
+    for (int y = -1; y <= 1; y++)
+    {
+        for (int x = -1; x <= 1; x++)
+        {
+            float kernel = Kernel[abs(x)] * Kernel[abs(y)];
+            ivec2 offset = ivec2(x, y);
+            ivec2 samplePixel = clamp(pixel + offset * Step, ivec2(0), Resolution.xy - 1);
+            float sampleDepth = texelFetch(DepthMap, samplePixel, 0).r;
+            if (sampleDepth >= 1.0)
+            {
+                continue;
+            }
+
+            vec3 sampleNormal = DecodeNormal(texelFetch(SurfaceMap, samplePixel, 0));
+            float planeDistance = abs(dot(normal, ReconstructPosition(samplePixel, sampleDepth) - position));
+            float geometry = kernel * exp(-planeDistance / planeTolerance) * pow(max(dot(sampleNormal, normal), 0.0), 32.0);
+
+            vec4 sampleDiffuse = texelFetch(InDiffuse, samplePixel, 0);
+            float weight = geometry * exp(-abs(Luminance(sampleDiffuse.rgb) - Luminance(centerDiffuse.rgb)) / (diffuseSigma * (Luminance(centerDiffuse.rgb) + 0.05)));
+            diffuseSum += sampleDiffuse.rgb * weight;
+            diffuseWeight += weight;
+            shadowSum += texelFetch(InShadow, samplePixel, 0) * geometry;
+            shadowWeight += geometry;
+
+            ivec2 specularPixel = clamp(pixel + ivec2(vec2(offset) * specularStep), ivec2(0), Resolution.xy - 1);
+            vec3 sampleSpecular = texelFetch(InSpecular, specularPixel, 0).rgb;
+            float specularSampleWeight = geometry * exp(-abs(Luminance(sampleSpecular) - Luminance(centerSpecular.rgb)) / (specularSigma * (Luminance(centerSpecular.rgb) + 0.05)));
+            specularSum += sampleSpecular * specularSampleWeight;
+            specularWeight += specularSampleWeight;
+        }
+    }
+
+    imageStore(OutDiffuse, pixel, vec4(diffuseWeight > 0.0 ? diffuseSum / diffuseWeight : centerDiffuse.rgb, centerDiffuse.a));
+    imageStore(OutSpecular, pixel, vec4(specularWeight > 0.0 ? specularSum / specularWeight : centerSpecular.rgb, centerSpecular.a));
+    imageStore(OutShadow, pixel, shadowWeight > 0.0 ? shadowSum / shadowWeight : centerShadow);
+}

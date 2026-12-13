@@ -17,7 +17,7 @@
   <ItemGroup>
     <ProjectReference Include="..\RedFox.Avalonia.Themes\RedFox.Avalonia.Themes.csproj" />
     <ProjectReference Include="..\RedFox.Graphics3D.Rendering\RedFox.Graphics3D.Rendering.csproj" />
-    <ProjectReference Include="..\RedFox.Graphics3D.OpenGL\RedFox.Graphics3D.OpenGL.csproj" />
+    <ProjectReference Include="..\RedFox.Graphics3D.Vulkan\RedFox.Graphics3D.Vulkan.csproj" />
   </ItemGroup>
 
 </Project>

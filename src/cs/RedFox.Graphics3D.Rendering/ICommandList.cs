@@ -104,19 +104,6 @@ public interface ICommandList
     void SetGlobalTexture(string name, IGpuTexture? texture);
 
     /// <summary>
-    /// Sets the baked irradiance probe atlas and the grid it covers.
-    /// </summary>
-    /// <param name="atlas">The probe atlas, or <see langword="null"/> to shade without probes.</param>
-    /// <param name="grid">The probe grid layout.</param>
-    void SetIrradianceProbes(IGpuTexture? atlas, IrradianceProbeGrid grid);
-
-    /// <summary>
-    /// Sets whether surfaces output linear radiance and hit distance for probe capture.
-    /// </summary>
-    /// <param name="enabled">Whether probe capture is enabled.</param>
-    void SetProbeCapture(bool enabled);
-
-    /// <summary>
     /// Sets the active skinning mode used by compute skinning for the current frame.
     /// </summary>
     /// <param name="skinningMode">The active skinning mode.</param>
