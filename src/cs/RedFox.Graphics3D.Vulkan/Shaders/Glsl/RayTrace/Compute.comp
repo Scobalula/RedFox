@@ -57,6 +57,7 @@ struct SurfaceHit
 const float MaxSampleLuminance = 16.0;
 
 uint RandomState;
+uint SampleDimension;
 
 uint Hash(uint value)
 {
@@ -71,7 +72,8 @@ uint Hash(uint value)
 float Random()
 {
     RandomState = Hash(RandomState);
-    return float(RandomState) / 4294967296.0;
+    uint stride = (SampleDimension++ & 1u) == 0u ? 0xc13fa9a9u : 0x91e10da5u;
+    return float((RandomState + uint(Counts.w) * stride) >> 8) / 16777216.0;
 }
 
 mat3 Basis(vec3 normal)
@@ -211,7 +213,7 @@ vec3 SkyRadiance(vec3 direction, float roughness)
 
 vec3 HitRadiance(SurfaceHit hit)
 {
-    vec3 origin = hit.position + hit.normal * 0.001 * max(length(hit.position - CameraPosition.xyz), 1.0);
+    vec3 origin = hit.position + hit.normal * max(0.00001, length(hit.position) * 0.000002);
     vec3 skyDirection = SampleCosine(hit.normal);
     vec3 irradiance = TraceVisibility(origin, skyDirection, 1e6) ? SampleEnvironment(skyDirection, 0.5) : vec3(0.0);
     for (int i = 0; i < Counts.y; i++)
@@ -267,7 +269,8 @@ void main()
         return;
     }
 
-    RandomState = Hash(uint(pixel.x) * 1973u + uint(pixel.y) * 9277u + uint(Counts.w) * 26699u) | 1u;
+    RandomState = Hash(uint(pixel.x) * 1973u + uint(pixel.y) * 9277u) | 1u;
+    SampleDimension = 0u;
 
     vec4 surface = texelFetch(SurfaceMap, pixel, 0);
     vec3 position = ReconstructPosition(pixel, depth);
@@ -279,7 +282,7 @@ void main()
         normal = -normal;
     }
 
-    vec3 origin = position + normal * 0.001 * max(length(CameraPosition.xyz - position), 1.0);
+    vec3 origin = position + normal * max(0.00001, length(CameraPosition.xyz - position) * 0.0001);
 
     vec4 diffuse = TraceRadiance(origin, SampleCosine(normal), true);
     vec3 reflection = SampleGgxReflection(normal, view, roughness);

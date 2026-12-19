@@ -2,7 +2,7 @@ using RedFox.Imaging.Primitives;
 
 namespace RedFox.Graphics3D.Rendering;
 
-internal sealed class DepthPrepass(IGraphicsDevice graphicsDevice, IReadOnlyList<IRenderHandle> handles) : RenderPass
+internal sealed class DepthPrepass(IGraphicsDevice graphicsDevice, IReadOnlyList<IRenderHandle> handles, IReadOnlyList<IRenderHandle> rayTracingHandles) : RenderPass
 {
     private const string SceneDepthMapName = "SceneDepthMap";
 
@@ -51,7 +51,8 @@ internal sealed class DepthPrepass(IGraphicsDevice graphicsDevice, IReadOnlyList
         commandList.SetViewport(_width, _height);
         commandList.SetRenderTarget(_renderTarget);
         commandList.ClearRenderTarget(0.0f, 0.0f, 0.0f, 0.0f, depth: 1.0f);
-        SceneTraversal.Render(handles, commandList, RenderFlags.DepthPrepass, view.ViewMatrix, view.ProjectionMatrix, SceneRenderer.GetSceneAxisMatrix(context.Scene.UpAxis), view.Position, context.ViewportSize);
+        IReadOnlyList<IRenderHandle> meshes = CaptureSurfaces ? rayTracingHandles : handles;
+        SceneTraversal.Render(meshes, commandList, RenderFlags.DepthPrepass, view.ViewMatrix, view.ProjectionMatrix, SceneRenderer.GetSceneAxisMatrix(context.Scene.UpAxis), view.Position, context.ViewportSize);
         commandList.SetGlobalTexture(SceneDepthMapName, _depthTexture);
     }
 

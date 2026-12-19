@@ -24,7 +24,7 @@ internal sealed unsafe class VulkanRayTracer : IDisposable
     private readonly VulkanGraphicsDevice _device;
     private readonly KhrAccelerationStructure _accelerationStructure;
     private readonly Dictionary<VulkanRayTracingCaptureKey, VulkanRayTracingCapture> _captures = [];
-    private readonly HashSet<VulkanRayTracingCaptureKey> _frameKeys = [];
+    private readonly Dictionary<VulkanRayTracingCaptureKey, int> _drawCounts = [];
     private readonly List<VulkanRayTracingCapture> _frameCaptures = [];
     private readonly List<VulkanRayTracingCapture> _pendingBuilds = [];
     private readonly List<VulkanTexture> _textures = [];
@@ -111,7 +111,7 @@ internal sealed unsafe class VulkanRayTracer : IDisposable
         _hasViewProjection		= true;
         IsCapturing				= true;
 
-        _frameKeys.Clear();
+        _drawCounts.Clear();
         _frameCaptures.Clear();
         _pendingBuilds.Clear();
         _textures.Clear();
@@ -134,10 +134,9 @@ internal sealed unsafe class VulkanRayTracer : IDisposable
     {
         VulkanRayTracingCaptureKey key = new(positions, indices, indices.Revision, startIndex, indexCount, baseVertex, 0);
 
-        while (!_frameKeys.Add(key))
-        {
-            key = key with { Occurrence = key.Occurrence + 1 };
-        }
+        int occurrence		= _drawCounts.GetValueOrDefault(key);
+        _drawCounts[key]	= occurrence + 1;
+        key					= key with { Occurrence = occurrence };
 
         if (!_captures.TryGetValue(key, out VulkanRayTracingCapture? capture))
         {
@@ -341,7 +340,7 @@ internal sealed unsafe class VulkanRayTracer : IDisposable
     {
         foreach ((VulkanRayTracingCaptureKey key, VulkanRayTracingCapture capture) in _captures)
         {
-            if (!_frameKeys.Contains(key))
+            if (key.Occurrence >= _drawCounts.GetValueOrDefault(key with { Occurrence = 0 }))
             {
                 capture.Dispose();
                 _captures.Remove(key);

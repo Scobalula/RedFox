@@ -46,6 +46,7 @@ public sealed class SceneRenderer : IDisposable
     private readonly IGraphicsDevice _graphicsDevice;
     private IReadOnlyList<SceneNode> _sceneTraversalNodes = [];
     private readonly List<(SceneNode Node, IRenderHandle Handle)> _sceneTraversalHandles = [];
+    private readonly List<MeshRenderHandle> _rayTracingMeshes = [];
     private readonly List<MeshRenderHandle> _opaqueMeshes = [];
     private readonly List<MeshRenderHandle> _transparentMeshes = [];
     private readonly List<MeshRenderHandle> _visibleMeshes = [];
@@ -266,7 +267,7 @@ public sealed class SceneRenderer : IDisposable
         _graphicsDevice = graphicsDevice ?? throw new ArgumentNullException(nameof(graphicsDevice));
         _commandList = graphicsDevice.CreateCommandList();
         _clearAndStateResetPass = new ClearAndStateResetPass(clearColor);
-        _depthPrepass = new DepthPrepass(graphicsDevice, _opaqueMeshes);
+        _depthPrepass = new DepthPrepass(graphicsDevice, _opaqueMeshes, _rayTracingMeshes);
         _ambientOcclusionPass = new AmbientOcclusionPass(graphicsDevice);
         AmbientColor = ambientColor;
         FallbackLightDirection = fallbackLightDirection;
@@ -383,10 +384,11 @@ public sealed class SceneRenderer : IDisposable
         UpdateSceneRenderHandles(sceneTraversalNodes);
         UpdateSkybox(scene.Skybox, scene);
         UpdateGrid(scene.Grid);
-        CollectVisibleHandles(view, sceneAxis);
 
         bool shadesSurfaces = !UseFlatShading && WireframeMode != WireframeMode.WireOnly;
         bool rayTraced = shadesSurfaces && RayTracingQuality != RayTracingQuality.Off && SupportsRayTracing;
+        CollectVisibleHandles(view, sceneAxis, rayTraced);
+
         if (shadesSurfaces && !rayTraced)
         {
             RenderShadowMaps(scene.Skybox, sceneAxis, view.Position, viewportSize);
@@ -570,9 +572,10 @@ public sealed class SceneRenderer : IDisposable
         }
     }
 
-    private void CollectVisibleHandles(in CameraView view, in Matrix4x4 sceneAxis)
+    private void CollectVisibleHandles(in CameraView view, in Matrix4x4 sceneAxis, bool rayTraced)
     {
         ViewFrustum frustum = ViewFrustum.FromViewProjection(view.ViewMatrix * view.ProjectionMatrix);
+        _rayTracingMeshes.Clear();
         _opaqueMeshes.Clear();
         _transparentMeshes.Clear();
         _visibleMeshes.Clear();
@@ -586,7 +589,13 @@ public sealed class SceneRenderer : IDisposable
                 continue;
             }
 
-            if (!meshHandle.UpdateVisibility(frustum, sceneAxis, view.Position))
+            bool visible = meshHandle.UpdateVisibility(frustum, sceneAxis, view.Position);
+            if (rayTraced && meshHandle.HasOpaqueMaterials)
+            {
+                _rayTracingMeshes.Add(meshHandle);
+            }
+
+            if (!visible)
             {
                 continue;
             }

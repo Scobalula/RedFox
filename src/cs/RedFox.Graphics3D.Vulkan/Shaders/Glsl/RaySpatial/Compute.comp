@@ -34,7 +34,7 @@ void main()
     float roughness = DecodeRoughness(surface);
     float diffuseSigma = 4.0 / sqrt(centerDiffuse.a);
     float specularSigma = 4.0 / sqrt(centerSpecular.a);
-    float specularStep = float(Step) * clamp(roughness * 2.0, 0.0, 1.0);
+    float specularRadius = 16.0 * roughness * roughness;
 
     vec3 diffuseSum = vec3(0.0);
     vec3 specularSum = vec3(0.0);
@@ -67,9 +67,9 @@ void main()
             shadowSum += texelFetch(InShadow, samplePixel, 0) * geometry;
             shadowWeight += geometry;
 
-            ivec2 specularPixel = clamp(pixel + ivec2(vec2(offset) * specularStep), ivec2(0), Resolution.xy - 1);
-            vec3 sampleSpecular = texelFetch(InSpecular, specularPixel, 0).rgb;
-            float specularSampleWeight = geometry * exp(-abs(Luminance(sampleSpecular) - Luminance(centerSpecular.rgb)) / (specularSigma * (Luminance(centerSpecular.rgb) + 0.05)));
+            vec3 sampleSpecular = texelFetch(InSpecular, samplePixel, 0).rgb;
+            float spatialWeight = (x == 0 && y == 0) ? 1.0 : min(specularRadius / float(Step), 1.0);
+            float specularSampleWeight = spatialWeight * geometry * exp(-abs(Luminance(sampleSpecular) - Luminance(centerSpecular.rgb)) / (specularSigma * (Luminance(centerSpecular.rgb) + 0.05)));
             specularSum += sampleSpecular * specularSampleWeight;
             specularWeight += specularSampleWeight;
         }

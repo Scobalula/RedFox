@@ -21,13 +21,14 @@ public sealed unsafe class VulkanGraphicsDevice : IGraphicsDevice
     private readonly Dictionary<VulkanImageType, VulkanTexture> _dummyTextures = [];
     private readonly List<VulkanCommandList> _commandLists = [];
     private readonly Fence _fence;
-    private readonly DescriptorPool _descriptorPool;
-    private readonly Silk.NET.Vulkan.Buffer _uniformRing;
-    private readonly VulkanMemoryAllocation _uniformRingMemory;
+    private readonly List<DescriptorPool> _descriptorPools = [];
+    private readonly List<VulkanHostBuffer> _uniformRings = [];
     private readonly uint _uniformAlignment;
     private readonly int _maxTextureSize;
     private CommandBuffer _uploadCommandBuffer;
     private bool _uploadRecording;
+    private int _descriptorPoolIndex;
+    private int _uniformRingIndex;
     private int _uniformRingOffset;
     private VulkanTexture? _defaultDepth;
 
@@ -95,7 +96,7 @@ public sealed unsafe class VulkanGraphicsDevice : IGraphicsDevice
         FenceCreateInfo fenceInfo = new() { SType = StructureType.FenceCreateInfo };
         VulkanContext.Check(vk.CreateFence(context.Device, in fenceInfo, null, out _fence), "create a fence");
 
-        _descriptorPool = CreateDescriptorPool();
+        _descriptorPools.Add(CreateDescriptorPool());
         _uploadCommandBuffer = AllocateCommandBuffer();
 
         LinearSampler	= CreateSampler(Filter.Linear, SamplerAddressMode.Repeat, false);
@@ -103,8 +104,8 @@ public sealed unsafe class VulkanGraphicsDevice : IGraphicsDevice
         ClampSampler	= CreateSampler(Filter.Linear, SamplerAddressMode.ClampToEdge, false);
         ShadowSampler	= CreateSampler(Filter.Linear, SamplerAddressMode.ClampToEdge, true);
 
-        _uniformRing		= CreateRawBuffer(UniformRingSize, BufferUsageFlags.UniformBufferBit, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit, out _uniformRingMemory);
-        ZeroVertexBuffer	= (VulkanBuffer)CreateBuffer(64, 16, BufferUsage.Vertex, new byte[64]);
+        _uniformRings.Add(new VulkanHostBuffer(this, UniformRingSize, BufferUsageFlags.UniformBufferBit));
+        ZeroVertexBuffer = (VulkanBuffer)CreateBuffer(64, 16, BufferUsage.Vertex, new byte[64]);
     }
 
     /// <summary>
@@ -521,15 +522,24 @@ public sealed unsafe class VulkanGraphicsDevice : IGraphicsDevice
     {
         int offset = (int)((_uniformRingOffset + _uniformAlignment - 1) / _uniformAlignment * _uniformAlignment);
 
-        if (offset + data.Length > UniformRingSize)
+        if (data.Length > UniformRingSize)
         {
-            throw new InvalidOperationException("The scene needs more uniform data per frame than the renderer reserves. Hide part of the scene and report this.");
+            throw new ArgumentException("Uniform block exceeds 16 MiB.", nameof(data));
         }
 
-        data.CopyTo(new Span<byte>((byte*)_uniformRingMemory.MappedPointer + offset, data.Length));
+        if (offset + data.Length > UniformRingSize)
+        {
+            offset = 0;
+            if (++_uniformRingIndex == _uniformRings.Count)
+            {
+                _uniformRings.Add(new VulkanHostBuffer(this, UniformRingSize, BufferUsageFlags.UniformBufferBit));
+            }
+        }
+
+        data.CopyTo(new Span<byte>((byte*)_uniformRings[_uniformRingIndex].Pointer + offset, data.Length));
         _uniformRingOffset = offset + data.Length;
 
-        buffer = _uniformRing;
+        buffer = _uniformRings[_uniformRingIndex].Handle;
         return (ulong)offset;
     }
 
@@ -543,12 +553,24 @@ public sealed unsafe class VulkanGraphicsDevice : IGraphicsDevice
         DescriptorSetAllocateInfo allocateInfo = new()
         {
             SType				= StructureType.DescriptorSetAllocateInfo,
-            DescriptorPool		= _descriptorPool,
+            DescriptorPool		= _descriptorPools[_descriptorPoolIndex],
             DescriptorSetCount	= 1,
             PSetLayouts			= &layout,
         };
 
-        VulkanContext.Check(Context.Vk.AllocateDescriptorSets(Context.Device, in allocateInfo, out DescriptorSet set), "allocate a descriptor set. The scene has too many draws in one frame");
+        Result result = Context.Vk.AllocateDescriptorSets(Context.Device, in allocateInfo, out DescriptorSet set);
+        if (result is Result.ErrorOutOfPoolMemory or Result.ErrorFragmentedPool)
+        {
+            if (++_descriptorPoolIndex == _descriptorPools.Count)
+            {
+                _descriptorPools.Add(CreateDescriptorPool());
+            }
+
+            allocateInfo.DescriptorPool	= _descriptorPools[_descriptorPoolIndex];
+            result						= Context.Vk.AllocateDescriptorSets(Context.Device, in allocateInfo, out set);
+        }
+
+        VulkanContext.Check(result, "allocate a descriptor set");
         return set;
     }
 
@@ -728,13 +750,20 @@ public sealed unsafe class VulkanGraphicsDevice : IGraphicsDevice
         ZeroVertexBuffer.Dispose();
         RunPendingDestroys();
 
-        vk.DestroyBuffer(Context.Device, _uniformRing, null);
-        Allocator.Free(_uniformRingMemory);
+        foreach (VulkanHostBuffer ring in _uniformRings)
+        {
+            ring.Dispose();
+        }
+
+        foreach (DescriptorPool pool in _descriptorPools)
+        {
+            vk.DestroyDescriptorPool(Context.Device, pool, null);
+        }
+
         vk.DestroySampler(Context.Device, LinearSampler, null);
         vk.DestroySampler(Context.Device, PointSampler, null);
         vk.DestroySampler(Context.Device, ClampSampler, null);
         vk.DestroySampler(Context.Device, ShadowSampler, null);
-        vk.DestroyDescriptorPool(Context.Device, _descriptorPool, null);
         vk.DestroyFence(Context.Device, _fence, null);
         vk.FreeCommandBuffers(Context.Device, Context.CommandPool, 1, in _uploadCommandBuffer);
         Allocator.Dispose();
@@ -772,8 +801,14 @@ public sealed unsafe class VulkanGraphicsDevice : IGraphicsDevice
         }
 
         _stagingBuffers.Clear();
-        _uniformRingOffset = 0;
-        Context.Vk.ResetDescriptorPool(Context.Device, _descriptorPool, 0);
+        for (int i = 0; i <= _descriptorPoolIndex; i++)
+        {
+            VulkanContext.Check(Context.Vk.ResetDescriptorPool(Context.Device, _descriptorPools[i], 0), "reset a descriptor pool");
+        }
+
+        _descriptorPoolIndex	= 0;
+        _uniformRingIndex		= 0;
+        _uniformRingOffset		= 0;
         RunPendingDestroys();
     }
 
@@ -827,9 +862,9 @@ public sealed unsafe class VulkanGraphicsDevice : IGraphicsDevice
     {
         DescriptorPoolSize* sizes = stackalloc DescriptorPoolSize[]
         {
-            new DescriptorPoolSize(DescriptorType.UniformBuffer, MaxDescriptorSets * 2),
+            new DescriptorPoolSize(DescriptorType.UniformBuffer, MaxDescriptorSets * 4),
             new DescriptorPoolSize(DescriptorType.CombinedImageSampler, MaxDescriptorSets * 16),
-            new DescriptorPoolSize(DescriptorType.StorageBuffer, MaxDescriptorSets),
+            new DescriptorPoolSize(DescriptorType.StorageBuffer, MaxDescriptorSets * 2),
         };
 
         DescriptorPoolCreateInfo createInfo = new()
