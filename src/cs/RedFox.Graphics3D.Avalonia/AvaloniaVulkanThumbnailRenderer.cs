@@ -49,7 +49,6 @@ public sealed class AvaloniaVulkanThumbnailRenderer : IDisposable
 
         _graphicsDevice.SetDefaultRenderTarget(_colorTexture);
         _sceneRenderer.ShadowQuality		= ShadowQuality.Off;
-        _sceneRenderer.RayTracingQuality	= RayTracingQuality.Off;
         _sceneRenderer.Initialize();
     }
 

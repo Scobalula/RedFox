@@ -12,6 +12,7 @@ public sealed unsafe class VulkanTexture : IGpuTexture
     private readonly VulkanGraphicsDevice _device;
     private readonly VulkanMemoryAllocation? _allocation;
     private readonly ImageView[] _attachmentViews;
+    private readonly ImageViewType _viewType;
 
     /// <summary>
     /// Gets the Vulkan image.
@@ -19,9 +20,9 @@ public sealed unsafe class VulkanTexture : IGpuTexture
     public Image Image { get; }
 
     /// <summary>
-    /// Gets the view used for sampling every mip and layer.
+    /// Gets the view used for sampling.
     /// </summary>
-    public ImageView View { get; }
+    public ImageView View { get; private set; }
 
     /// <summary>
     /// Gets the Vulkan format.
@@ -118,6 +119,7 @@ public sealed unsafe class VulkanTexture : IGpuTexture
         IsDepth				= VulkanFormats.IsDepth(vulkanFormat);
         UsesPointSampling	= usesPointSampling || IsDepth;
         Layout				= ImageLayout.Undefined;
+        _viewType			= viewType;
         View				= CreateView(viewType, 0, mipLevels, 0, layerCount);
         _attachmentViews	= new ImageView[mipLevels * layerCount];
     }
@@ -138,6 +140,19 @@ public sealed unsafe class VulkanTexture : IGpuTexture
         }
 
         return _attachmentViews[index];
+    }
+
+    /// <summary>
+    /// Restricts sampling to a range of mip levels.
+    /// </summary>
+    /// <param name="baseMipLevel">The first mip level.</param>
+    /// <param name="maxMipLevel">The last mip level.</param>
+    public void SetMipRange(int baseMipLevel, int maxMipLevel)
+    {
+        ImageView previous = View;
+
+        _device.DestroyLater(() => _device.Context.Vk.DestroyImageView(_device.Context.Device, previous, null));
+        View = CreateView(_viewType, baseMipLevel, maxMipLevel - baseMipLevel + 1, 0, LayerCount);
     }
 
     /// <inheritdoc />

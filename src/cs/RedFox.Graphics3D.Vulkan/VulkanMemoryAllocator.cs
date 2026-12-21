@@ -85,16 +85,9 @@ public sealed unsafe class VulkanMemoryAllocator : IDisposable
 
     private DeviceMemory AllocateMemory(ulong size, uint typeIndex, MemoryPropertyFlags properties, out byte* mapped)
     {
-        MemoryAllocateFlagsInfo flagsInfo = new()
-        {
-            SType	= StructureType.MemoryAllocateFlagsInfo,
-            Flags	= MemoryAllocateFlags.DeviceAddressBit,
-        };
-
         MemoryAllocateInfo allocateInfo = new()
         {
             SType			= StructureType.MemoryAllocateInfo,
-            PNext			= &flagsInfo,
             AllocationSize	= size,
             MemoryTypeIndex	= typeIndex,
         };

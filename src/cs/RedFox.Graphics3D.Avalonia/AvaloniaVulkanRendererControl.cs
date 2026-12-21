@@ -1,6 +1,8 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Rendering;
+using Avalonia.Rendering.Composition;
+using Avalonia.VisualTree;
 using RedFox.Avalonia.Themes;
 using RedFox.Graphics3D.Vulkan;
 using RedFox.Graphics3D.Rendering;
@@ -101,13 +103,14 @@ public sealed class AvaloniaVulkanRendererControl : Control, ICustomHitTest
 
     public static readonly StyledProperty<float> AmbientOcclusionIntensityProperty = AvaloniaProperty.Register<AvaloniaVulkanRendererControl, float>(nameof(AmbientOcclusionIntensity), 1.5f);
 
-    public static readonly StyledProperty<RayTracingQuality> RayTracingQualityProperty = AvaloniaProperty.Register<AvaloniaVulkanRendererControl, RayTracingQuality>(nameof(RayTracingQuality), RayTracingQuality.High);
-
     /// <summary>
     /// Defines the <see cref="IsAnimationPaused"/> property.
     /// </summary>
     public static readonly StyledProperty<bool> IsAnimationPausedProperty =
         AvaloniaProperty.Register<AvaloniaVulkanRendererControl, bool>(nameof(IsAnimationPaused));
+
+    private static readonly Stack<(SceneRenderer Renderer, ICommandList ClearCommandList)> IdleRenderers = [];
+    private static readonly SemaphoreSlim IdleRenderersGate = new(1, 1);
 
     private readonly OrbitCamera _fallbackCamera = new("AvaloniaFallbackCamera");
     private AvaloniaCameraInputAdapter? _inputAdapter;
@@ -138,7 +141,6 @@ public sealed class AvaloniaVulkanRendererControl : Control, ICustomHitTest
         AmbientOcclusionQualityProperty.Changed.AddClassHandler<AvaloniaVulkanRendererControl>((control, _) => control.ApplyRendererProperties());
         AmbientOcclusionRadiusProperty.Changed.AddClassHandler<AvaloniaVulkanRendererControl>((control, _) => control.ApplyRendererProperties());
         AmbientOcclusionIntensityProperty.Changed.AddClassHandler<AvaloniaVulkanRendererControl>((control, _) => control.ApplyRendererProperties());
-        RayTracingQualityProperty.Changed.AddClassHandler<AvaloniaVulkanRendererControl>((control, _) => control.ApplyRendererProperties());
         IsAnimationPausedProperty.Changed.AddClassHandler<AvaloniaVulkanRendererControl>((control, _) => control.RequestFrame());
     }
 
@@ -307,12 +309,6 @@ public sealed class AvaloniaVulkanRendererControl : Control, ICustomHitTest
         set => SetValue(AmbientOcclusionIntensityProperty, value);
     }
 
-    public RayTracingQuality RayTracingQuality
-    {
-        get => GetValue(RayTracingQualityProperty);
-        set => SetValue(RayTracingQualityProperty, value);
-    }
-
     /// <summary>
     /// Gets or sets a value indicating whether scene animation is paused.
     /// </summary>
@@ -323,14 +319,20 @@ public sealed class AvaloniaVulkanRendererControl : Control, ICustomHitTest
     }
 
     /// <summary>
-    /// Gets or sets the renderer factory used when the Vulkan surface is initialized.
-    /// </summary>
-    public Func<IGraphicsDevice, SceneRenderer>? RendererFactory { get; set; }
-
-    /// <summary>
     /// Gets the active scene renderer, when initialized.
     /// </summary>
     public SceneRenderer? Renderer => _renderer;
+
+    /// <summary>
+    /// Creates a renderer and compiles its pipelines in the background, ready for the first control that needs it.
+    /// </summary>
+    /// <param name="configure">Applies the quality settings to compile for.</param>
+    /// <returns>A task that completes once the renderer is ready.</returns>
+    public static async Task PreloadAsync(Action<SceneRenderer> configure)
+    {
+        ICompositionGpuInterop interop = await AvaloniaVulkanSurface.GetInteropAsync();
+        IdleRenderers.Push(await TakeRendererAsync(interop.DeviceUuid, configure));
+    }
 
     /// <summary>
     /// Requests a render after external scene graph mutation.
@@ -342,17 +344,19 @@ public sealed class AvaloniaVulkanRendererControl : Control, ICustomHitTest
     {
         base.OnAttachedToVisualTree(e);
 
-        AvaloniaVulkanSurface surface = await AvaloniaVulkanSurface.CreateAsync(this);
-        VulkanGraphicsDevice graphicsDevice = surface.GraphicsDevice;
+        ICompositionGpuInterop interop									= await AvaloniaVulkanSurface.GetInteropAsync();
+        (SceneRenderer Renderer, ICommandList ClearCommandList) taken	= await TakeRendererAsync(interop.DeviceUuid, ApplyRendererProperties);
 
-        ((MaterialTypeRegistry)graphicsDevice.MaterialTypes).KeepUnusedPipelines = true;
+        if (_surface != null || !this.IsAttachedToVisualTree())
+        {
+            IdleRenderers.Push(taken);
+            return;
+        }
 
-        _surface			= surface;
-        _clearCommandList	= graphicsDevice.CreateCommandList();
-        _renderer			= RendererFactory?.Invoke(graphicsDevice) ?? CreateDefaultRenderer(graphicsDevice);
-        _inputAdapter		= new AvaloniaCameraInputAdapter(this);
+        (_renderer, _clearCommandList)	= taken;
+        _surface						= new AvaloniaVulkanSurface(this, interop, (VulkanGraphicsDevice)_renderer.GraphicsDevice);
+        _inputAdapter					= new AvaloniaCameraInputAdapter(this);
 
-        _renderer.Initialize();
         _inputAdapter.InputChanged += OnInputChanged;
 
         SubscribeScene(GetActiveScene());
@@ -361,18 +365,20 @@ public sealed class AvaloniaVulkanRendererControl : Control, ICustomHitTest
     }
 
     /// <inheritdoc/>
-    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    protected override async void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnDetachedFromVisualTree(e);
 
-        if (_surface == null)
+        if (_surface is not { } surface || _renderer is not { } renderer)
         {
             return;
         }
 
-        if (_renderer is not null && _subscribedScene is not null)
+        ICommandList clearCommandList = _clearCommandList!;
+
+        if (_subscribedScene is not null)
         {
-            _renderer.ReleaseResources(_subscribedScene);
+            renderer.ReleaseResources(_subscribedScene);
         }
 
         UnsubscribeScene();
@@ -383,15 +389,13 @@ public sealed class AvaloniaVulkanRendererControl : Control, ICustomHitTest
             _inputAdapter.Dispose();
         }
 
-        _surface.GraphicsDevice.FlushUploads();
-        _renderer?.Dispose();
-        (_surface.GraphicsDevice.MaterialTypes as MaterialTypeRegistry)?.ReleaseUnusedPipelines();
-        _surface.Dispose();
-
         _inputAdapter		= null;
         _renderer			= null;
         _clearCommandList	= null;
         _surface			= null;
+
+        await surface.DisposeAsync();
+        IdleRenderers.Push((renderer, clearCommandList));
     }
 
     /// <inheritdoc/>
@@ -402,9 +406,44 @@ public sealed class AvaloniaVulkanRendererControl : Control, ICustomHitTest
         RequestFrame();
     }
 
-    private static SceneRenderer CreateDefaultRenderer(IGraphicsDevice graphicsDevice)
+    private static async Task<(SceneRenderer Renderer, ICommandList ClearCommandList)> TakeRendererAsync(byte[]? deviceUuid, Action<SceneRenderer> configure)
     {
-        return new SceneRenderer(graphicsDevice, RedFoxThemeColors.SceneBackgroundVector, new Vector3(0.13f, 0.13f, 0.16f), new Vector3(-0.4f, -1.0f, -0.2f), Vector3.One, 0.8f, false, SkinningMode.Linear);
+        await IdleRenderersGate.WaitAsync();
+
+        try
+        {
+            if (!IdleRenderers.TryPop(out (SceneRenderer Renderer, ICommandList ClearCommandList) taken))
+            {
+                taken = await Task.Run(() => CreateRenderer(deviceUuid));
+            }
+
+            configure(taken.Renderer);
+            await Task.Run(() => PreparePipelines(taken.Renderer));
+            return taken;
+        }
+        finally
+        {
+            IdleRenderersGate.Release();
+        }
+    }
+
+    private static (SceneRenderer Renderer, ICommandList ClearCommandList) CreateRenderer(byte[]? deviceUuid)
+    {
+        VulkanGraphicsDevice graphicsDevice	= new(new VulkanContext(deviceUuid));
+        SceneRenderer renderer				= new(graphicsDevice, RedFoxThemeColors.SceneBackgroundVector, new Vector3(0.13f, 0.13f, 0.16f), new Vector3(-0.4f, -1.0f, -0.2f), Vector3.One, 0.8f, false, SkinningMode.Linear);
+
+        ((MaterialTypeRegistry)graphicsDevice.MaterialTypes).KeepUnusedPipelines = true;
+        renderer.Initialize();
+        return (renderer, graphicsDevice.CreateCommandList());
+    }
+
+    private static void PreparePipelines(SceneRenderer renderer)
+    {
+        AvaloniaVulkanSurface.RenderOffscreen((VulkanGraphicsDevice)renderer.GraphicsDevice, size =>
+        {
+            renderer.Resize(size, size);
+            renderer.PreparePipelines();
+        });
     }
 
     private void OnScenePropertyChanged(AvaloniaPropertyChangedEventArgs e)
@@ -412,7 +451,7 @@ public sealed class AvaloniaVulkanRendererControl : Control, ICustomHitTest
         Scene? oldScene = e.OldValue as Scene;
         if (_renderer is not null && oldScene is not null && !ReferenceEquals(oldScene, GetActiveScene()))
         {
-            _renderer.ReleaseResources(oldScene);
+            _renderer.ReleaseResources(oldScene, GetActiveScene());
         }
 
         UnsubscribeScene();
@@ -426,7 +465,7 @@ public sealed class AvaloniaVulkanRendererControl : Control, ICustomHitTest
         Scene? newScene = GetActiveScene();
         if (_renderer is not null && oldScene is not null && !ReferenceEquals(oldScene, newScene))
         {
-            _renderer.ReleaseResources(oldScene);
+            _renderer.ReleaseResources(oldScene, newScene);
         }
 
         UnsubscribeScene();
@@ -477,23 +516,27 @@ public sealed class AvaloniaVulkanRendererControl : Control, ICustomHitTest
             return;
         }
 
-        _renderer.ClearColor				= ClearColor;
-        _renderer.UseViewBasedLighting		= UseViewBasedLighting;
-        _renderer.UseFlatShading			= UseFlatShading;
-        _renderer.MaterialChannel			= MaterialChannel;
-        _renderer.WireframeMode				= WireframeMode;
-        _renderer.WireframeColor			= WireframeColor;
-        _renderer.ShowNormals				= ShowNormals;
-        _renderer.SkinningMode				= SkinningMode;
-        _renderer.AntiAliasingSamples		= Math.Max(AntiAliasingSamples, 1);
-        _renderer.ShadowQuality				= ShadowQuality;
-        _renderer.ShadowSoftness			= ShadowSoftness;
-        _renderer.ShadowStrength			= ShadowStrength;
-        _renderer.AmbientOcclusionQuality	= AmbientOcclusionQuality;
-        _renderer.AmbientOcclusionRadius	= AmbientOcclusionRadius;
-        _renderer.AmbientOcclusionIntensity	= AmbientOcclusionIntensity;
-        _renderer.RayTracingQuality			= RayTracingQuality;
+        ApplyRendererProperties(_renderer);
         RequestFrame();
+    }
+
+    private void ApplyRendererProperties(SceneRenderer renderer)
+    {
+        renderer.ClearColor				= ClearColor;
+        renderer.UseViewBasedLighting	= UseViewBasedLighting;
+        renderer.UseFlatShading			= UseFlatShading;
+        renderer.MaterialChannel		= MaterialChannel;
+        renderer.WireframeMode			= WireframeMode;
+        renderer.WireframeColor			= WireframeColor;
+        renderer.ShowNormals			= ShowNormals;
+        renderer.SkinningMode			= SkinningMode;
+        renderer.AntiAliasingSamples	= Math.Max(AntiAliasingSamples, 1);
+        renderer.ShadowQuality			= ShadowQuality;
+        renderer.ShadowSoftness			= ShadowSoftness;
+        renderer.ShadowStrength			= ShadowStrength;
+        renderer.AmbientOcclusionQuality	= AmbientOcclusionQuality;
+        renderer.AmbientOcclusionRadius	= AmbientOcclusionRadius;
+        renderer.AmbientOcclusionIntensity	= AmbientOcclusionIntensity;
     }
 
     private void RequestFrame()
@@ -516,6 +559,12 @@ public sealed class AvaloniaVulkanRendererControl : Control, ICustomHitTest
 
         if (surface == null || renderer == null)
         {
+            return;
+        }
+
+        if (surface.IsPresenting)
+        {
+            RequestFrame();
             return;
         }
 

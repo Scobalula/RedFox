@@ -180,28 +180,6 @@ public sealed unsafe class VulkanPipelineState : IGpuPipelineState
     public bool HasUniform(string name) => UniformBlocks.Exists(block => block.Members.ContainsKey(name));
 
     /// <summary>
-    /// Reads back the value last set for a uniform.
-    /// </summary>
-    /// <typeparam name="T">The value type.</typeparam>
-    /// <param name="name">The uniform name.</param>
-    /// <param name="value">The value, or the default when no stage declares the uniform.</param>
-    /// <returns><see langword="true"/> when a stage declares the uniform.</returns>
-    public bool TryGetUniform<T>(string name, out T value) where T : unmanaged
-    {
-        foreach (VulkanUniformBlock block in UniformBlocks)
-        {
-            if (block.Members.TryGetValue(name, out VulkanUniformMember member))
-            {
-                value = MemoryMarshal.Read<T>(block.Data.AsSpan(member.Offset));
-                return true;
-            }
-        }
-
-        value = default;
-        return false;
-    }
-
-    /// <summary>
     /// Sets a uniform in every stage that declares it. Sampler uniforms take the texture slot to read.
     /// </summary>
     /// <param name="name">The uniform name.</param>

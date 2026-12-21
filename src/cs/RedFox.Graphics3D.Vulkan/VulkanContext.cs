@@ -11,8 +11,6 @@ public sealed unsafe class VulkanContext : IDisposable
 {
     private const string DepthClipControlExtension = "VK_EXT_depth_clip_control";
 
-    private static readonly string[] RayTracingExtensions = [KhrAccelerationStructure.ExtensionName, "VK_KHR_ray_query", KhrDeferredHostOperations.ExtensionName];
-
     private readonly Instance _instance;
     private readonly PhysicalDevice _physicalDevice;
     private readonly Device _device;
@@ -50,11 +48,6 @@ public sealed unsafe class VulkanContext : IDisposable
     public CommandPool CommandPool => _commandPool;
 
     /// <summary>
-    /// Gets whether the device supports ray queries and acceleration structures.
-    /// </summary>
-    public bool SupportsRayTracing { get; }
-
-    /// <summary>
     /// Gets the Win32 external memory extension, or <see langword="null"/> on other platforms.
     /// </summary>
     public KhrExternalMemoryWin32? ExternalMemoryWin32 { get; }
@@ -75,11 +68,6 @@ public sealed unsafe class VulkanContext : IDisposable
     public KhrExternalSemaphoreFd? ExternalSemaphoreFd { get; }
 
     /// <summary>
-    /// Gets the acceleration structure extension, or <see langword="null"/> when the GPU cannot ray trace.
-    /// </summary>
-    public KhrAccelerationStructure? AccelerationStructure { get; }
-
-    /// <summary>
     /// Initializes a new instance of the <see cref="VulkanContext"/> class.
     /// </summary>
     /// <param name="deviceUuid">The UUID of the device to use, such as the one the UI compositor renders with, or <see langword="null"/> to pick the first suitable device.</param>
@@ -90,7 +78,6 @@ public sealed unsafe class VulkanContext : IDisposable
         _instance		= CreateInstance();
         _physicalDevice	= SelectPhysicalDevice(deviceUuid);
         QueueFamilyIndex	= FindQueueFamily();
-        SupportsRayTracing	= RayTracingExtensions.All(HasDeviceExtension);
         _device			= CreateDevice();
 
         Vk.GetDeviceQueue(_device, QueueFamilyIndex, 0, out _queue);
@@ -113,11 +100,6 @@ public sealed unsafe class VulkanContext : IDisposable
         {
             ExternalMemoryFd	= GetDeviceExtension<KhrExternalMemoryFd>();
             ExternalSemaphoreFd	= GetDeviceExtension<KhrExternalSemaphoreFd>();
-        }
-
-        if (SupportsRayTracing)
-        {
-            AccelerationStructure = GetDeviceExtension<KhrAccelerationStructure>();
         }
     }
 
@@ -267,51 +249,25 @@ public sealed unsafe class VulkanContext : IDisposable
 
         extensions.Add(DepthClipControlExtension);
 
-        if (SupportsRayTracing)
-        {
-            extensions.AddRange(RayTracingExtensions);
-        }
-
         PhysicalDeviceDepthClipControlFeaturesEXT depthClipControl = new()
         {
             SType				= StructureType.PhysicalDeviceDepthClipControlFeaturesExt,
             DepthClipControl	= true,
         };
 
-        PhysicalDeviceRayQueryFeaturesKHR rayQuery = new()
-        {
-            SType		= StructureType.PhysicalDeviceRayQueryFeaturesKhr,
-            PNext		= &depthClipControl,
-            RayQuery	= true,
-        };
-
-        PhysicalDeviceAccelerationStructureFeaturesKHR accelerationStructure = new()
-        {
-            SType					= StructureType.PhysicalDeviceAccelerationStructureFeaturesKhr,
-            PNext					= &rayQuery,
-            AccelerationStructure	= true,
-        };
-
         PhysicalDeviceVulkan13Features vulkan13 = new()
         {
             SType				= StructureType.PhysicalDeviceVulkan13Features,
-            PNext				= SupportsRayTracing ? &accelerationStructure : &depthClipControl,
+            PNext				= &depthClipControl,
             DynamicRendering	= true,
             Synchronization2	= true,
         };
 
         PhysicalDeviceVulkan12Features vulkan12 = new()
         {
-            SType										= StructureType.PhysicalDeviceVulkan12Features,
-            PNext										= &vulkan13,
-            BufferDeviceAddress							= true,
-            DescriptorIndexing							= true,
-            RuntimeDescriptorArray						= true,
-            ShaderSampledImageArrayNonUniformIndexing	= true,
-            DescriptorBindingPartiallyBound				= true,
-            DescriptorBindingVariableDescriptorCount	= true,
-            ScalarBlockLayout							= true,
-            TimelineSemaphore							= true,
+            SType				= StructureType.PhysicalDeviceVulkan12Features,
+            PNext				= &vulkan13,
+            TimelineSemaphore	= true,
         };
 
         float priority = 1.0f;
@@ -328,11 +284,9 @@ public sealed unsafe class VulkanContext : IDisposable
 
         PhysicalDeviceFeatures features = new()
         {
-            SamplerAnisotropy					= supported.SamplerAnisotropy,
-            FillModeNonSolid					= supported.FillModeNonSolid,
-            WideLines							= supported.WideLines,
-            VertexPipelineStoresAndAtomics		= true,
-            ShaderInt64							= SupportsRayTracing,
+            SamplerAnisotropy	= supported.SamplerAnisotropy,
+            FillModeNonSolid	= supported.FillModeNonSolid,
+            WideLines			= supported.WideLines,
         };
 
         nint extensionNames = SilkMarshal.StringArrayToPtr(extensions);

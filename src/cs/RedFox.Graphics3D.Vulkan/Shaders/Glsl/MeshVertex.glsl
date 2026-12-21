@@ -26,9 +26,6 @@ layout(std140, binding = 0) uniform MeshVertexUniforms
     int SkinningMode;
     int MorphTargetCount;
     int HasTangents;
-    int CaptureVertices;
-    int HasPreviousVertices;
-    mat4 PreviousViewProjection;
 };
 
 layout(binding = 18) uniform sampler2D UVLayerBuffer;
@@ -39,18 +36,6 @@ layout(binding = 22) uniform sampler2D MorphDeltaBuffer;
 layout(binding = 23) uniform sampler2D MorphWeightBuffer;
 layout(binding = 24) uniform sampler2D TangentBuffer;
 
-layout(std430, binding = 32) buffer CapturedVertexBuffer
-{
-    float CapturedVertices[];
-};
-
-layout(std430, binding = 33) readonly buffer PreviousVertexBuffer
-{
-    float PreviousVertices[];
-};
-
-layout(location = 4) out vec4 CurrentClipPosition;
-layout(location = 5) out vec4 PreviousClipPosition;
 layout(location = 0) out vec3 WorldPosition;
 layout(location = 1) out vec3 WorldNormal;
 layout(location = 2) out vec4 WorldTangent;
@@ -326,22 +311,6 @@ void main()
     vec4 viewPosition = View * worldPosition;
     gl_Position = Projection * viewPosition;
 
-    int captureOffset = vertexIndex * 8;
-    if (CaptureVertices != 0)
-    {
-        CapturedVertices[captureOffset + 0] = worldPosition.x;
-        CapturedVertices[captureOffset + 1] = worldPosition.y;
-        CapturedVertices[captureOffset + 2] = worldPosition.z;
-        CapturedVertices[captureOffset + 3] = WorldNormal.x;
-        CapturedVertices[captureOffset + 4] = WorldNormal.y;
-        CapturedVertices[captureOffset + 5] = WorldNormal.z;
-        CapturedVertices[captureOffset + 6] = TextureCoordinate.x;
-        CapturedVertices[captureOffset + 7] = TextureCoordinate.y;
-    }
-
-    vec3 previousPosition = HasPreviousVertices != 0 ? vec3(PreviousVertices[captureOffset], PreviousVertices[captureOffset + 1], PreviousVertices[captureOffset + 2]) : worldPosition.xyz;
-    CurrentClipPosition = gl_Position;
-    PreviousClipPosition = PreviousViewProjection * vec4(previousPosition, 1.0);
     if (ClipDepthBias != 0.0)
     {
         vec4 biasedPosition = Projection * vec4(viewPosition.xy, viewPosition.z * (1.0 - ClipDepthBias), 1.0);

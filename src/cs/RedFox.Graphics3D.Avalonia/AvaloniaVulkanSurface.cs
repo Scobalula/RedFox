@@ -2,7 +2,9 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Platform;
 using Avalonia.Rendering.Composition;
+using RedFox.Graphics3D.Rendering;
 using RedFox.Graphics3D.Vulkan;
+using RedFox.Imaging.Primitives;
 using Silk.NET.Vulkan;
 
 namespace RedFox.Graphics3D.Avalonia;
@@ -10,26 +12,43 @@ namespace RedFox.Graphics3D.Avalonia;
 /// <summary>
 /// Presents frames rendered by a <see cref="VulkanGraphicsDevice"/> through the Avalonia Vulkan compositor.
 /// </summary>
-internal sealed partial class AvaloniaVulkanSurface : IDisposable
+internal sealed partial class AvaloniaVulkanSurface : IAsyncDisposable
 {
+    private const int OffscreenSize = 64;
+
     private readonly ICompositionGpuInterop _interop;
     private readonly VulkanContext _context;
     private readonly CompositionDrawingSurface _surface;
     private readonly CompositionSurfaceVisual _visual;
     private readonly AvaloniaVulkanSurfaceFrame?[] _frames = new AvaloniaVulkanSurfaceFrame?[2];
     private int _nextFrame;
+    private Task _present = Task.CompletedTask;
+    private bool _disposed;
 
     /// <summary>
     /// Gets the graphics device that renders into the surface's default render target.
     /// </summary>
     public VulkanGraphicsDevice GraphicsDevice { get; }
 
-    private AvaloniaVulkanSurface(Control control, ICompositionGpuInterop interop)
+    /// <summary>
+    /// Gets whether a present is in progress.
+    /// </summary>
+    public bool IsPresenting => !_present.IsCompleted;
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="AvaloniaVulkanSurface"/> class hosted in the control's composition visual.
+    /// </summary>
+    /// <param name="control">The control to present into.</param>
+    /// <param name="interop">The compositor interop.</param>
+    /// <param name="graphicsDevice">The device to render with.</param>
+    public AvaloniaVulkanSurface(Control control, ICompositionGpuInterop interop, VulkanGraphicsDevice graphicsDevice)
     {
         Compositor compositor = ElementComposition.GetElementVisual(control)!.Compositor;
 
+        GraphicsDevice = graphicsDevice;
+
         _interop	= interop;
-        _context	= new VulkanContext(interop.DeviceUuid);
+        _context	= graphicsDevice.Context;
         _surface	= compositor.CreateDrawingSurface();
         _visual		= compositor.CreateSurfaceVisual();
 
@@ -37,8 +56,6 @@ internal sealed partial class AvaloniaVulkanSurface : IDisposable
         _visual.Size	= new global::Avalonia.Vector(control.Bounds.Width, control.Bounds.Height);
 
         ElementComposition.SetElementChildVisual(control, _visual);
-
-        GraphicsDevice = new VulkanGraphicsDevice(_context);
 
         // Avalonia's Vulkan compositor paces frames with a sleep timer, which the default 15.6 ms timer resolution caps at 64 Hz.
         if (OperatingSystem.IsWindows())
@@ -52,13 +69,12 @@ internal sealed partial class AvaloniaVulkanSurface : IDisposable
     private static string SemaphoreHandleType => OperatingSystem.IsWindows() ? KnownPlatformGraphicsExternalSemaphoreHandleTypes.VulkanOpaqueNtHandle : KnownPlatformGraphicsExternalSemaphoreHandleTypes.VulkanOpaquePosixFileDescriptor;
 
     /// <summary>
-    /// Creates a surface hosted in the control's composition visual.
+    /// Gets the interop used to share frames with the compositor.
     /// </summary>
-    /// <param name="control">The control to present into.</param>
-    /// <returns>The surface.</returns>
-    public static async Task<AvaloniaVulkanSurface> CreateAsync(Control control)
+    /// <returns>The interop.</returns>
+    public static async Task<ICompositionGpuInterop> GetInteropAsync()
     {
-        Compositor compositor = ElementComposition.GetElementVisual(control)!.Compositor;
+        Compositor compositor = Compositor.TryGetDefaultCompositor()!;
         ICompositionGpuInterop? interop = await compositor.TryGetCompositionGpuInterop();
 
         if (interop == null || !interop.SupportedImageHandleTypes.Contains(ImageHandleType) || !interop.SupportedSemaphoreTypes.Contains(SemaphoreHandleType))
@@ -66,7 +82,21 @@ internal sealed partial class AvaloniaVulkanSurface : IDisposable
             throw new InvalidOperationException("The 3D viewport needs Avalonia to render with Vulkan. Set the Vulkan rendering mode in the platform options and update your GPU driver.");
         }
 
-        return new AvaloniaVulkanSurface(control, interop);
+        return interop;
+    }
+
+    /// <summary>
+    /// Runs a render into a small offscreen image with the format surfaces use.
+    /// </summary>
+    /// <param name="graphicsDevice">The device to render with.</param>
+    /// <param name="render">Renders into the device's default render target.</param>
+    public static void RenderOffscreen(VulkanGraphicsDevice graphicsDevice, Action<int> render)
+    {
+        VulkanTexture texture = (VulkanTexture)graphicsDevice.CreateTexture(OffscreenSize, OffscreenSize, ImageFormat.B8G8R8A8Unorm, TextureUsage.RenderTarget | TextureUsage.Sampled);
+
+        graphicsDevice.SetDefaultRenderTarget(texture);
+        render(OffscreenSize);
+        texture.Dispose();
     }
 
     /// <summary>
@@ -82,7 +112,31 @@ internal sealed partial class AvaloniaVulkanSurface : IDisposable
     /// <param name="height">The frame height in pixels.</param>
     /// <param name="render">Renders into the device's default render target.</param>
     /// <returns>A task that completes once the frame is submitted.</returns>
-    public async Task PresentAsync(int width, int height, Action render)
+    public Task PresentAsync(int width, int height, Action render) => _present = PresentFrameAsync(width, height, render);
+
+    /// <inheritdoc/>
+    public async ValueTask DisposeAsync()
+    {
+        _disposed = true;
+
+        await _present;
+        await DestroyFramesAsync();
+
+        _surface.Dispose();
+
+        if (OperatingSystem.IsWindows())
+        {
+            TimeEndPeriod(1);
+        }
+    }
+
+    [System.Runtime.InteropServices.LibraryImport("winmm.dll", EntryPoint = "timeBeginPeriod")]
+    private static partial uint TimeBeginPeriod(uint period);
+
+    [System.Runtime.InteropServices.LibraryImport("winmm.dll", EntryPoint = "timeEndPeriod")]
+    private static partial uint TimeEndPeriod(uint period);
+
+    private async Task PresentFrameAsync(int width, int height, Action render)
     {
         AvaloniaVulkanSurfaceFrame? frame = _frames[_nextFrame];
 
@@ -98,12 +152,11 @@ internal sealed partial class AvaloniaVulkanSurface : IDisposable
             frame = _frames[_nextFrame]!;
         }
 
-        await frame.Update;
+        await WaitForCompositorAsync(frame);
 
-        if (frame.CompositorSignalPending)
+        if (_disposed)
         {
-            GraphicsDevice.Execute(_ => { }, frame.CompositorFinished.Semaphore, default);
-            frame.CompositorSignalPending = false;
+            return;
         }
 
         VulkanTexture texture = frame.Texture;
@@ -117,33 +170,6 @@ internal sealed partial class AvaloniaVulkanSurface : IDisposable
         frame.CompositorSignalPending	= true;
         _nextFrame						= (_nextFrame + 1) % _frames.Length;
     }
-
-    /// <inheritdoc/>
-    public void Dispose()
-    {
-        _context.Vk.DeviceWaitIdle(_context.Device);
-
-        for (int i = 0; i < _frames.Length; i++)
-        {
-            DestroyFrame(_frames[i]);
-            _frames[i] = null;
-        }
-
-        GraphicsDevice.Dispose();
-        _surface.Dispose();
-        _context.Dispose();
-
-        if (OperatingSystem.IsWindows())
-        {
-            TimeEndPeriod(1);
-        }
-    }
-
-    [System.Runtime.InteropServices.LibraryImport("winmm.dll", EntryPoint = "timeBeginPeriod")]
-    private static partial uint TimeBeginPeriod(uint period);
-
-    [System.Runtime.InteropServices.LibraryImport("winmm.dll", EntryPoint = "timeEndPeriod")]
-    private static partial uint TimeEndPeriod(uint period);
 
     private AvaloniaVulkanSurfaceFrame CreateFrame(int width, int height)
     {
@@ -169,13 +195,24 @@ internal sealed partial class AvaloniaVulkanSurface : IDisposable
         return new AvaloniaVulkanSurfaceFrame(image, texture, importedImage, renderFinished, importedRenderFinished, compositorFinished, importedCompositorFinished);
     }
 
+    private async Task WaitForCompositorAsync(AvaloniaVulkanSurfaceFrame frame)
+    {
+        await frame.Update;
+
+        if (frame.CompositorSignalPending)
+        {
+            GraphicsDevice.Execute(_ => { }, frame.CompositorFinished.Semaphore, default);
+            frame.CompositorSignalPending = false;
+        }
+    }
+
     private async Task DestroyFramesAsync()
     {
         for (int i = 0; i < _frames.Length; i++)
         {
             if (_frames[i] is { } frame)
             {
-                await frame.Update;
+                await WaitForCompositorAsync(frame);
             }
         }
 

@@ -2,9 +2,12 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Rendering;
+using Avalonia.Rendering.Composition;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using RedFox.Avalonia.Themes;
 using RedFox.Graphics3D.Rendering;
+using RedFox.Graphics3D.Vulkan;
 using RedFox.Imaging;
 using System.Numerics;
 
@@ -60,6 +63,9 @@ public sealed class AvaloniaVulkanImageControl : Control, ICustomHitTest
     /// </summary>
     public static readonly DirectProperty<AvaloniaVulkanImageControl, bool> IsSliceSupportedProperty =
         AvaloniaProperty.RegisterDirect<AvaloniaVulkanImageControl, bool>(nameof(IsSliceSupported), control => control.IsSliceSupported);
+
+    private static readonly Stack<(VulkanGraphicsDevice GraphicsDevice, ImageRenderer Renderer)> IdleRenderers = [];
+    private static readonly SemaphoreSlim IdleRenderersGate = new(1, 1);
 
     private AvaloniaVulkanSurface? _surface;
     private ImageRenderer? _renderer;
@@ -177,23 +183,37 @@ public sealed class AvaloniaVulkanImageControl : Control, ICustomHitTest
     {
         base.OnAttachedToVisualTree(e);
 
-        _surface	= await AvaloniaVulkanSurface.CreateAsync(this);
-        _renderer	= new ImageRenderer(_surface.GraphicsDevice, ClearColor);
+        ICompositionGpuInterop interop										= await AvaloniaVulkanSurface.GetInteropAsync();
+        (VulkanGraphicsDevice GraphicsDevice, ImageRenderer Renderer) taken	= await TakeRendererAsync(interop.DeviceUuid);
+
+        if (_surface != null || !this.IsAttachedToVisualTree())
+        {
+            IdleRenderers.Push(taken);
+            return;
+        }
+
+        _surface	= new AvaloniaVulkanSurface(this, interop, taken.GraphicsDevice);
+        _renderer	= taken.Renderer;
 
         RequestFrame();
     }
 
     /// <inheritdoc/>
-    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    protected override async void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnDetachedFromVisualTree(e);
 
-        _surface?.GraphicsDevice.FlushUploads();
-        _renderer?.Dispose();
-        _surface?.Dispose();
+        if (_surface is not { } surface || _renderer is not { } renderer)
+        {
+            return;
+        }
 
         _renderer	= null;
         _surface	= null;
+
+        renderer.ReleaseTexture();
+        await surface.DisposeAsync();
+        IdleRenderers.Push((surface.GraphicsDevice, renderer));
     }
 
     /// <inheritdoc/>
@@ -267,6 +287,34 @@ public sealed class AvaloniaVulkanImageControl : Control, ICustomHitTest
         PointerTexel = GetTexelAt(e.GetPosition(this));
         RequestFrame();
         e.Handled = true;
+    }
+
+    private static async Task<(VulkanGraphicsDevice GraphicsDevice, ImageRenderer Renderer)> TakeRendererAsync(byte[]? deviceUuid)
+    {
+        await IdleRenderersGate.WaitAsync();
+
+        try
+        {
+            return IdleRenderers.TryPop(out (VulkanGraphicsDevice GraphicsDevice, ImageRenderer Renderer) idle) ? idle : await Task.Run(() => CreateRenderer(deviceUuid));
+        }
+        finally
+        {
+            IdleRenderersGate.Release();
+        }
+    }
+
+    private static (VulkanGraphicsDevice GraphicsDevice, ImageRenderer Renderer) CreateRenderer(byte[]? deviceUuid)
+    {
+        VulkanGraphicsDevice graphicsDevice	= new(new VulkanContext(deviceUuid));
+        ImageRenderer renderer				= new(graphicsDevice, default);
+
+        AvaloniaVulkanSurface.RenderOffscreen(graphicsDevice, size =>
+        {
+            renderer.Resize(size, size);
+            renderer.PreparePipeline();
+        });
+
+        return (graphicsDevice, renderer);
     }
 
     private void OnSliceChanged(AvaloniaPropertyChangedEventArgs e)
@@ -349,6 +397,12 @@ public sealed class AvaloniaVulkanImageControl : Control, ICustomHitTest
 
         if (surface == null || renderer == null)
         {
+            return;
+        }
+
+        if (surface.IsPresenting)
+        {
+            RequestFrame();
             return;
         }
 

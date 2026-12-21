@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
-    <PackageDescription>Vulkan renderer backend for RedFox Graphics3D with hardware ray tracing.</PackageDescription>
+    <PackageDescription>Vulkan renderer backend for RedFox Graphics3D.</PackageDescription>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>

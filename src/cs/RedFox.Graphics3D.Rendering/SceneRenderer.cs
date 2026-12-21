@@ -27,14 +27,6 @@ public sealed class SceneRenderer : IDisposable
         RenderFlags.Overlay,
     ];
 
-    private static readonly string[] PreparedMaterialTypeNames =
-    [
-        MaterialRenderHandle.DefaultMaterialTypeName,
-        SkeletonBoneRenderHandle.SkeletonMaterialTypeName,
-        GridRenderHandle.GridMaterialTypeName,
-        SkyboxRenderHandle.SkyboxMaterialTypeName,
-    ];
-
     private static readonly Comparison<MeshRenderHandle> FrontToBack = static (left, right) => left.ViewDistanceSquared.CompareTo(right.ViewDistanceSquared);
     private static readonly Comparison<MeshRenderHandle> BackToFront = static (left, right) => right.ViewDistanceSquared.CompareTo(left.ViewDistanceSquared);
 
@@ -46,12 +38,10 @@ public sealed class SceneRenderer : IDisposable
     private readonly IGraphicsDevice _graphicsDevice;
     private IReadOnlyList<SceneNode> _sceneTraversalNodes = [];
     private readonly List<(SceneNode Node, IRenderHandle Handle)> _sceneTraversalHandles = [];
-    private readonly List<MeshRenderHandle> _rayTracingMeshes = [];
     private readonly List<MeshRenderHandle> _opaqueMeshes = [];
     private readonly List<MeshRenderHandle> _transparentMeshes = [];
     private readonly List<MeshRenderHandle> _visibleMeshes = [];
     private readonly List<IRenderHandle> _otherHandles = [];
-    private readonly Dictionary<string, IGpuPipelineState> _preparedPipelines = [];
     private RenderFrameContext? _frameContext;
     private IGpuPipelineState? _wireframePipeline;
     private IGpuPipelineState? _normalPipeline;
@@ -151,10 +141,6 @@ public sealed class SceneRenderer : IDisposable
     public float ShadowSoftness { get; set; } = 1.0f;
 
     public float ShadowStrength { get; set; } = 1.0f;
-
-    public RayTracingQuality RayTracingQuality { get; set; } = RayTracingQuality.High;
-
-    public bool SupportsRayTracing => _commandList is IRayTracingCommandList { SupportsRayTracing: true };
 
     public AmbientOcclusionQuality AmbientOcclusionQuality
     {
@@ -267,7 +253,7 @@ public sealed class SceneRenderer : IDisposable
         _graphicsDevice = graphicsDevice ?? throw new ArgumentNullException(nameof(graphicsDevice));
         _commandList = graphicsDevice.CreateCommandList();
         _clearAndStateResetPass = new ClearAndStateResetPass(clearColor);
-        _depthPrepass = new DepthPrepass(graphicsDevice, _opaqueMeshes, _rayTracingMeshes);
+        _depthPrepass = new DepthPrepass(graphicsDevice, _opaqueMeshes);
         _ambientOcclusionPass = new AmbientOcclusionPass(graphicsDevice);
         AmbientColor = ambientColor;
         FallbackLightDirection = fallbackLightDirection;
@@ -292,23 +278,41 @@ public sealed class SceneRenderer : IDisposable
         _initialized = true;
     }
 
-    // Builds the built-in material pipelines ahead of the first scene, so their shader compiles happen when the caller chooses.
-    // The renderer holds a reference to each until it is disposed, keeping them in the registry's cache for later handles.
+    /// <summary>
+    /// Compiles the pipelines for every registered mesh material type by drawing them into the default render target.
+    /// </summary>
     public void PreparePipelines()
     {
-        ThrowIfDisposed();
-        if (_preparedPipelines.Count > 0 || _graphicsDevice.MaterialTypes is not IMaterialPipelineProvider pipelineProvider)
+        Scene scene			= new("Pipelines");
+        OrbitCamera camera	= new() { Distance = 4.0f, AspectRatio = 1.0f };
+
+        foreach (string typeName in _graphicsDevice.MaterialTypes.RegisteredNames)
         {
-            return;
+            if (!_graphicsDevice.MaterialTypes.Get(typeName).Descriptor.VertexAttributes.Any(attribute => attribute.Name == "Positions"))
+            {
+                continue;
+            }
+
+            Mesh mesh = scene.RootNode.AddNode(MeshShapeBuilder.Build(MeshShape.Cube, typeName));
+            mesh.Materials = [new Material(typeName) { Type = typeName }];
         }
 
-        foreach (string typeName in PreparedMaterialTypeNames)
+        scene.RootNode.AddNode(new SkeletonBone("Bone"));
+        scene.Skybox.Texture	= new Texture("Skybox") { Data = new RedFox.Imaging.Image(4, 2, ImageFormat.R16G16B16A16Float) };
+        scene.Skybox.Enabled	= true;
+        scene.Skybox.Rotation	= 1.0f;
+        scene.Grid.Enabled		= true;
+
+        camera.ApplyOrbit();
+
+        do
         {
-            if (_graphicsDevice.MaterialTypes.Contains(typeName))
-            {
-                _preparedPipelines[typeName] = pipelineProvider.AcquirePipeline(_graphicsDevice, typeName);
-            }
+            Render(scene, camera.GetView(), 0.0f);
         }
+        while (HasPendingWork);
+
+        SceneRenderResources.Release(_graphicsDevice, scene.Skybox.Texture);
+        ReleaseResources(scene);
     }
 
     /// <summary>
@@ -386,26 +390,15 @@ public sealed class SceneRenderer : IDisposable
         UpdateGrid(scene.Grid);
 
         bool shadesSurfaces = !UseFlatShading && WireframeMode != WireframeMode.WireOnly;
-        bool rayTraced = shadesSurfaces && RayTracingQuality != RayTracingQuality.Off && SupportsRayTracing;
-        CollectVisibleHandles(view, sceneAxis, rayTraced);
+        CollectVisibleHandles(view, sceneAxis);
 
-        if (shadesSurfaces && !rayTraced)
+        if (shadesSurfaces)
         {
             RenderShadowMaps(scene.Skybox, sceneAxis, view.Position, viewportSize);
         }
 
-        if (rayTraced)
+        if (shadesSurfaces && AmbientOcclusionQuality != AmbientOcclusionQuality.Off && _graphicsDevice.SupportsFormat(ImageFormat.D32Float, TextureUsage.DepthStencil | TextureUsage.Sampled))
         {
-            IRayTracingCommandList rayTracing = (IRayTracingCommandList)_commandList;
-
-            _depthPrepass.CaptureSurfaces = true;
-            rayTracing.BeginRayTracingCapture(view.ViewMatrix * view.ProjectionMatrix);
-            _depthPrepass.Execute(context);
-            rayTracing.TraceLighting(_depthPrepass.DepthTexture!, _depthPrepass.SurfaceTexture!, view.Position, RayTracingQuality);
-        }
-        else if (shadesSurfaces && AmbientOcclusionQuality != AmbientOcclusionQuality.Off && _graphicsDevice.SupportsFormat(ImageFormat.D32Float, TextureUsage.DepthStencil | TextureUsage.Sampled))
-        {
-            _depthPrepass.CaptureSurfaces = false;
             _depthPrepass.Execute(context);
             _ambientOcclusionPass.Execute(context);
         }
@@ -450,6 +443,16 @@ public sealed class SceneRenderer : IDisposable
     /// <param name="scene">The scene whose renderer resources should be released.</param>
     public void ReleaseResources(Scene scene)
     {
+        ReleaseResources(scene, null);
+    }
+
+    /// <summary>
+    /// Releases a scene's renderer resources, keeping the materials used by the next scene.
+    /// </summary>
+    /// <param name="scene">The scene whose renderer resources should be released.</param>
+    /// <param name="nextScene">The scene shown next, if any.</param>
+    public void ReleaseResources(Scene scene, Scene? nextScene)
+    {
         ArgumentNullException.ThrowIfNull(scene);
         _sceneTraversalScene = null;
         _sceneTraversalVersion = -1;
@@ -458,6 +461,16 @@ public sealed class SceneRenderer : IDisposable
         ReleaseSkyboxResources(scene.Skybox);
         ReleaseGridResources(scene.Grid);
         ReleaseResources(scene.RootNode);
+
+        HashSet<SceneNode> keptNodes = nextScene is null ? [] : [.. EnumerateMaterialNodes(nextScene)];
+
+        foreach (SceneNode node in EnumerateMaterialNodes(scene))
+        {
+            if (!keptNodes.Contains(node))
+            {
+                SceneRenderResources.Release(_graphicsDevice, node);
+            }
+        }
     }
 
     /// <summary>
@@ -497,10 +510,23 @@ public sealed class SceneRenderer : IDisposable
         _depthPrepass.Dispose();
         _ambientOcclusionPass.Dispose();
         SceneRenderResources.ReleaseAll(_graphicsDevice);
-        ReleasePreparedPipelines();
+        ReleaseOverlayPipelines();
         _initialized = false;
         _disposed = true;
         GC.SuppressFinalize(this);
+    }
+
+    private static IEnumerable<SceneNode> EnumerateMaterialNodes(Scene scene)
+    {
+        foreach (Material material in scene.EnumerateDescendants<Mesh>().SelectMany(mesh => mesh.Materials ?? []).Distinct())
+        {
+            yield return material;
+
+            foreach (MaterialTextureBinding binding in material.Textures)
+            {
+                yield return binding.Texture;
+            }
+        }
     }
 
     /// <summary>Collects the scene nodes in render traversal order, refreshing the cached list when the scene changes.</summary>
@@ -546,7 +572,7 @@ public sealed class SceneRenderer : IDisposable
             }
         }
 
-        return skybox is { Enabled: true, Texture: { } skyboxTexture } && SceneRenderResources.Get(_graphicsDevice, skyboxTexture)?.HasPendingUploads == true;
+        return skybox.Enabled && SceneRenderResources.Get(_graphicsDevice, skybox)?.HasPendingUploads == true;
     }
 
     private void UpdateSceneRenderHandles(IReadOnlyList<SceneNode> nodes)
@@ -572,10 +598,9 @@ public sealed class SceneRenderer : IDisposable
         }
     }
 
-    private void CollectVisibleHandles(in CameraView view, in Matrix4x4 sceneAxis, bool rayTraced)
+    private void CollectVisibleHandles(in CameraView view, in Matrix4x4 sceneAxis)
     {
         ViewFrustum frustum = ViewFrustum.FromViewProjection(view.ViewMatrix * view.ProjectionMatrix);
-        _rayTracingMeshes.Clear();
         _opaqueMeshes.Clear();
         _transparentMeshes.Clear();
         _visibleMeshes.Clear();
@@ -589,13 +614,7 @@ public sealed class SceneRenderer : IDisposable
                 continue;
             }
 
-            bool visible = meshHandle.UpdateVisibility(frustum, sceneAxis, view.Position);
-            if (rayTraced && meshHandle.HasOpaqueMaterials)
-            {
-                _rayTracingMeshes.Add(meshHandle);
-            }
-
-            if (!visible)
+            if (!meshHandle.UpdateVisibility(frustum, sceneAxis, view.Position))
             {
                 continue;
             }
@@ -927,15 +946,10 @@ public sealed class SceneRenderer : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
     }
 
-    private void ReleasePreparedPipelines()
+    private void ReleaseOverlayPipelines()
     {
         if (_graphicsDevice.MaterialTypes is IMaterialPipelineProvider pipelineProvider)
         {
-            foreach (KeyValuePair<string, IGpuPipelineState> prepared in _preparedPipelines)
-            {
-                pipelineProvider.ReleasePipeline(prepared.Key, prepared.Value);
-            }
-
             if (_normalPipeline is not null)
             {
                 pipelineProvider.ReleasePipeline("Normals", _normalPipeline);
@@ -946,7 +960,6 @@ public sealed class SceneRenderer : IDisposable
             }
         }
 
-        _preparedPipelines.Clear();
         _wireframePipeline	= null;
         _normalPipeline		= null;
     }

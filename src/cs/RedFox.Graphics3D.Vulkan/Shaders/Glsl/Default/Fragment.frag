@@ -35,11 +35,10 @@ layout(location = 0) out vec4 FragColor;
 
 #include "Shadows.glsl"
 #include "AmbientOcclusion.glsl"
-#include "RayTracing.glsl"
 
 void main()
 {
-    if (ShadowPass != 0 || (DepthPrepass != 0 && RayTracingSurfacePass == 0))
+    if (ShadowPass != 0 || DepthPrepass != 0)
     {
         FragColor = vec4(0.0);
         return;
@@ -52,17 +51,8 @@ void main()
         normal = -normal;
     }
 
-    if (DepthPrepass != 0)
-    {
-        FragColor = EncodeRayTracingSurface(normal, 1.0, 0.0);
-        return;
-    }
-
-    bool rayTraced = HasRayTracedLighting();
-    vec4 rayTracedShadows = rayTraced ? FetchRayTracedShadows() : vec4(1.0);
-
     vec3 viewDirection = normalize(CameraPosition - WorldPosition);
-    vec3 ambient = rayTraced ? FetchRayTracedDiffuse() : AmbientColor * ScreenSpaceOcclusion();
+    vec3 ambient = AmbientColor * ScreenSpaceOcclusion();
     vec4 surfaceColor = BaseColor;
 
     if (HasDiffuseMap != 0 && UVLayerCount > 0)
@@ -113,7 +103,7 @@ void main()
             continue;
         }
 
-        float visibility = rayTraced ? rayTracedShadows[i] : (i < ShadowCount ? ShadowVisibility(i, WorldPosition, normal) : 1.0);
+        float visibility = i < ShadowCount ? ShadowVisibility(i, WorldPosition, normal) : 1.0;
         vec3 lightColor = EnvironmentLightPowers[i] / PI * visibility;
         vec3 reflected = reflect(-lightDirection, normal);
         float spec = pow(max(dot(viewDirection, reflected), 0.0), MaterialSpecularPower);

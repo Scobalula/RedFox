@@ -489,13 +489,11 @@ Lighting ShadeSurface(Surface surface)
     vec3 blockedSpecular = vec3(0.0);
     int environmentLightCount = clamp(EnvironmentLightCount, 0, MAX_LIGHTS);
     int shadowCount = min(ShadowCount, environmentLightCount);
-    bool rayTraced = HasRayTracedLighting();
-    vec4 rayTracedShadows = rayTraced ? FetchRayTracedShadows() : vec4(1.0);
     for (int i = 0; i < environmentLightCount; i++)
     {
         vec3 lightDirection = EnvironmentLightDirections[i].xyz;
         float radius = EnvironmentLightDirections[i].w;
-        float visibility = rayTraced ? rayTracedShadows[i] : (i < shadowCount ? ShadowVisibility(i, WorldPosition, surface.geometryNormal) : 1.0);
+        float visibility = i < shadowCount ? ShadowVisibility(i, WorldPosition, surface.geometryNormal) : 1.0;
         vec3 blocked = EnvironmentLightPowers[i] * (1.0 - visibility);
         vec3 visiblePower = EnvironmentLightPowers[i] * visibility * occlusion;
         blockedDiffuse += blocked / PI * max(DiscLightCosine(dot(surface.diffuseNormal, lightDirection), radius), 0.0);
@@ -507,23 +505,9 @@ Lighting ShadeSurface(Surface surface)
     }
 
     vec3 luminanceWeights = vec3(0.2126, 0.7152, 0.0722);
-    float shadowFloor = ShadowFloor;
-    if (rayTraced)
-    {
-        vec3 directDiffuse = vec3(0.0);
-        for (int i = 0; i < environmentLightCount; i++)
-        {
-            directDiffuse += EnvironmentLightPowers[i] / PI * max(DiscLightCosine(dot(surface.diffuseNormal, EnvironmentLightDirections[i].xyz), EnvironmentLightDirections[i].w), 0.0);
-        }
-
-        unshadowedDiffuse = FetchRayTracedDiffuse() + directDiffuse;
-        unshadowedSpecular = FetchRayTracedSpecular();
-        shadowFloor = 0.0;
-    }
-
-    vec3 shadowedDiffuse = max(unshadowedDiffuse - blockedDiffuse, unshadowedDiffuse * shadowFloor);
+    vec3 shadowedDiffuse = max(unshadowedDiffuse - blockedDiffuse, unshadowedDiffuse * ShadowFloor);
     float diffuseVisibility = dot(shadowedDiffuse, luminanceWeights) / max(dot(unshadowedDiffuse, luminanceWeights), 0.0001);
-    vec3 environmentSpecular = rayTraced ? unshadowedSpecular : max(unshadowedSpecular - blockedSpecular, unshadowedSpecular * shadowFloor);
+    vec3 environmentSpecular = max(unshadowedSpecular - blockedSpecular, unshadowedSpecular * ShadowFloor);
     vec3 scatterBleed = clamp(surface.subsurface * SubsurfaceColor * 0.3, 0.0, 1.0);
     vec3 environmentDiffuse = mix(unshadowedDiffuse * MultiBounce(diffuseVisibility, surface.albedo), unshadowedDiffuse, scatterBleed);
 
@@ -578,7 +562,7 @@ void main()
     opacity = clamp(opacity * BaseColor.a, 0.0, 1.0);
     ApplyAlphaTest(opacity, uv, opacitySize);
 
-    if (ShadowPass != 0 || (DepthPrepass != 0 && RayTracingSurfacePass == 0))
+    if (ShadowPass != 0 || DepthPrepass != 0)
     {
         FragColor = vec4(0.0);
         return;
@@ -595,22 +579,10 @@ void main()
     vec3 emission = HasMap(HasEmissiveMap) ? max(SampleColorMap(EmissiveMap, EmissiveMapTransform, EmissiveMapBias, EmissiveMapDecodeSrgb, uv).rgb * EmissiveColor.rgb, 0.0) : vec3(0.0);
 
 #if defined(PBR_UNLIT)
-    if (DepthPrepass != 0)
-    {
-        FragColor = EncodeRayTracingSurface(normalize(WorldNormal), 1.0, 0.0);
-        return;
-    }
-
     vec3 unlitColor = EncodeDisplayColor(albedo + emission);
     WriteColor(unlitColor, unlitColor, opacity);
 #else
     Surface surface = ReadSurface(uv, albedo, emission);
-    if (DepthPrepass != 0)
-    {
-        FragColor = EncodeRayTracingSurface(surface.normal, surface.roughness, 0.0);
-        return;
-    }
-
     if (MaterialChannel != 0)
     {
         vec3 channelColor = ReadChannelColor(surface);

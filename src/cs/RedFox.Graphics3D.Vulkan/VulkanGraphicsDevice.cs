@@ -10,11 +10,11 @@ namespace RedFox.Graphics3D.Vulkan;
 /// <summary>
 /// Renders through Vulkan. Each submit runs to completion before returning, so resources are safe to change between frames.
 /// </summary>
-public sealed unsafe class VulkanGraphicsDevice : IGraphicsDevice
+public sealed unsafe class VulkanGraphicsDevice : IGraphicsDevice, IProgressiveTextureUploadBudget
 {
     private const int UniformRingSize = 16 * 1024 * 1024;
+    private const int FrameUploadBudget = 16 * 1024 * 1024;
     private const int MaxDescriptorSets = 8192;
-    private const ulong AccelerationStructureAlignment = 256;
 
     private readonly List<Action> _pendingDestroys = [];
     private readonly List<(Silk.NET.Vulkan.Buffer Buffer, VulkanMemoryAllocation Allocation)> _stagingBuffers = [];
@@ -74,6 +74,9 @@ public sealed unsafe class VulkanGraphicsDevice : IGraphicsDevice
 
     /// <inheritdoc />
     public bool SupportsCompute => true;
+
+    /// <inheritdoc />
+    public int RemainingBufferUploadBytes { get; private set; }
 
     /// <inheritdoc />
     public IMaterialTypeRegistry MaterialTypes { get; } = new VulkanMaterialTypeRegistry();
@@ -379,6 +382,37 @@ public sealed unsafe class VulkanGraphicsDevice : IGraphicsDevice
         return CreateImageTexture(width, height, mipLevels, 1, GetSupportedFormat(format, usage), format, usage, ImageViewType.Type2D, 1, false);
     }
 
+    /// <inheritdoc />
+    public void BeginFrameBufferUploads() => RemainingBufferUploadBytes = FrameUploadBudget;
+
+    /// <inheritdoc />
+    public int UploadBufferRange(IGpuBuffer buffer, int byteOffset, ReadOnlySpan<byte> data)
+    {
+        if (RemainingBufferUploadBytes <= 0)
+        {
+            return 0;
+        }
+
+        UpdateBuffer(buffer, data);
+        RemainingBufferUploadBytes -= data.Length;
+        return data.Length;
+    }
+
+    /// <inheritdoc />
+    public IGpuTexture CreateTextureStorage(RedFox.Imaging.Image image, TextureUsage usage) => CreateImageTexture(image.Width, image.Height, image.MipLevels, image.IsCubemap ? 6 : 1, GetSupportedFormat(image.Format, usage), image.Format, usage, image.IsCubemap ? ImageViewType.TypeCube : ImageViewType.Type2D, 1, false);
+
+    /// <inheritdoc />
+    public IGpuTexture CreateTextureStorage(int width, int height, ImageFormat format, TextureUsage usage) => CreateTexture(width, height, 1, format, usage);
+
+    /// <inheritdoc />
+    public int UploadTextureRange(IGpuTexture texture, RedFox.Imaging.Image image, int sliceIndex, int byteOffset) => UploadSliceRange((VulkanTexture)texture, image.Slices[sliceIndex], image.Slices[sliceIndex].MipLevel, image.Slices[sliceIndex].ArrayIndex, byteOffset);
+
+    /// <inheritdoc />
+    public int UploadTextureRange(IGpuTexture texture, RedFox.Imaging.ImageSlice slice, int byteOffset) => UploadSliceRange((VulkanTexture)texture, slice, 0, 0, byteOffset);
+
+    /// <inheritdoc />
+    public void SetTextureMipRange(IGpuTexture texture, int baseMipLevel, int maxMipLevel) => ((VulkanTexture)texture).SetMipRange(baseMipLevel, maxMipLevel);
+
     /// <summary>
     /// Creates a 2D texture array, such as the shadow map array.
     /// </summary>
@@ -665,69 +699,9 @@ public sealed unsafe class VulkanGraphicsDevice : IGraphicsDevice
         VulkanContext.Check(Context.Vk.CreateBuffer(Context.Device, in createInfo, null, out Silk.NET.Vulkan.Buffer buffer), "create a buffer");
         Context.Vk.GetBufferMemoryRequirements(Context.Device, buffer, out MemoryRequirements requirements);
 
-        if ((usage & (BufferUsageFlags.AccelerationStructureStorageBitKhr | BufferUsageFlags.AccelerationStructureBuildInputReadOnlyBitKhr)) != 0)
-        {
-            requirements.Alignment = Math.Max(requirements.Alignment, AccelerationStructureAlignment);
-        }
-
         allocation = Allocator.Allocate(requirements, properties, false);
         VulkanContext.Check(Context.Vk.BindBufferMemory(Context.Device, buffer, allocation.Memory, allocation.Offset), "bind buffer memory");
         return buffer;
-    }
-
-    /// <summary>
-    /// Gets the device address of a buffer.
-    /// </summary>
-    /// <param name="buffer">The buffer, created with device address usage.</param>
-    /// <returns>The device address.</returns>
-    public ulong GetBufferAddress(Silk.NET.Vulkan.Buffer buffer)
-    {
-        BufferDeviceAddressInfo info = new()
-        {
-            SType	= StructureType.BufferDeviceAddressInfo,
-            Buffer	= buffer,
-        };
-
-        return Context.Vk.GetBufferDeviceAddress(Context.Device, in info);
-    }
-
-    /// <summary>
-    /// Creates an acceleration structure in the supplied buffer.
-    /// </summary>
-    /// <param name="extension">The acceleration structure extension.</param>
-    /// <param name="buffer">The buffer that stores the acceleration structure.</param>
-    /// <param name="size">The acceleration structure size in bytes.</param>
-    /// <param name="type">The acceleration structure type.</param>
-    /// <returns>The acceleration structure.</returns>
-    public AccelerationStructureKHR CreateAccelerationStructure(KhrAccelerationStructure extension, Silk.NET.Vulkan.Buffer buffer, ulong size, AccelerationStructureTypeKHR type)
-    {
-        AccelerationStructureCreateInfoKHR createInfo = new()
-        {
-            SType	= StructureType.AccelerationStructureCreateInfoKhr,
-            Buffer	= buffer,
-            Size	= size,
-            Type	= type,
-        };
-
-        VulkanContext.Check(extension.CreateAccelerationStructure(Context.Device, in createInfo, null, out AccelerationStructureKHR accelerationStructure), "create an acceleration structure");
-        return accelerationStructure;
-    }
-
-    /// <summary>
-    /// Gets the device address of an acceleration structure.
-    /// </summary>
-    /// <param name="extension">The acceleration structure extension.</param>
-    /// <param name="accelerationStructure">The acceleration structure.</param>
-    /// <returns>The device address.</returns>
-    public ulong GetAccelerationStructureAddress(KhrAccelerationStructure extension, AccelerationStructureKHR accelerationStructure)
-    {
-        AccelerationStructureDeviceAddressInfoKHR info = new()
-        {
-            SType					= StructureType.AccelerationStructureDeviceAddressInfoKhr,
-            AccelerationStructure	= accelerationStructure,
-        };
-
-        return extension.GetAccelerationStructureDeviceAddress(Context.Device, in info);
     }
 
     /// <inheritdoc />
@@ -910,7 +884,7 @@ public sealed unsafe class VulkanGraphicsDevice : IGraphicsDevice
 
     private BufferUsageFlags GetBufferUsage(BufferUsage usage)
     {
-        BufferUsageFlags flags = BufferUsageFlags.TransferDstBit | BufferUsageFlags.TransferSrcBit | BufferUsageFlags.ShaderDeviceAddressBit;
+        BufferUsageFlags flags = BufferUsageFlags.TransferDstBit | BufferUsageFlags.TransferSrcBit;
 
         if (usage.HasFlag(BufferUsage.Vertex))
         {
@@ -930,11 +904,6 @@ public sealed unsafe class VulkanGraphicsDevice : IGraphicsDevice
         if (usage.HasFlag(BufferUsage.Structured) || usage.HasFlag(BufferUsage.ShaderStorage))
         {
             flags |= BufferUsageFlags.StorageBufferBit;
-        }
-
-        if (Context.SupportsRayTracing && (usage.HasFlag(BufferUsage.Vertex) || usage.HasFlag(BufferUsage.Index)))
-        {
-            flags |= BufferUsageFlags.AccelerationStructureBuildInputReadOnlyBitKhr;
         }
 
         return flags;
@@ -1017,6 +986,31 @@ public sealed unsafe class VulkanGraphicsDevice : IGraphicsDevice
         }
 
         Transition(commandBuffer, texture, ImageLayout.ShaderReadOnlyOptimal);
+    }
+
+    private int UploadSliceRange(VulkanTexture texture, RedFox.Imaging.ImageSlice slice, int mipLevel, int layer, int byteOffset)
+    {
+        if (RemainingBufferUploadBytes <= 0)
+        {
+            return 0;
+        }
+
+        (int rowPitch, _)	= ImageFormatInfo.CalculatePitch(slice.Format, slice.Width, slice.Height);
+        int rowHeight		= ImageFormatInfo.IsBlockCompressed(slice.Format) ? 4 : 1;
+        int rowCount		= Math.Min(Math.Max(1, RemainingBufferUploadBytes / rowPitch), (slice.SlicePitch - byteOffset) / rowPitch);
+        int byteCount		= rowCount * rowPitch;
+        int top				= byteOffset / rowPitch * rowHeight;
+
+        BufferImageCopy region = new()
+        {
+            ImageSubresource	= new ImageSubresourceLayers(texture.Aspect, (uint)mipLevel, (uint)layer, 1),
+            ImageOffset			= new Offset3D(0, top, 0),
+            ImageExtent			= new Extent3D((uint)slice.Width, (uint)Math.Min(rowCount * rowHeight, slice.Height - top), 1),
+        };
+
+        UploadTextureRegions(texture, slice.PixelSpan.Slice(byteOffset, byteCount), [region]);
+        RemainingBufferUploadBytes -= byteCount;
+        return byteCount;
     }
 
     private void UploadSampledTexture(VulkanBuffer buffer, ReadOnlySpan<byte> data)

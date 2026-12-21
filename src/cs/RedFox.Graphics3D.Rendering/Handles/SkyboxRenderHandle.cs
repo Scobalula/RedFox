@@ -19,7 +19,7 @@ internal sealed class SkyboxRenderHandle : RenderHandle
     internal const string SkyboxMaterialTypeName = "Skybox";
     internal const string SkyboxRotationMaterialTypeName = "SkyboxRotation";
 
-    private static readonly ConditionalWeakTable<Texture, EnvironmentLight[]> ExtractedLights = [];
+    private static readonly ConditionalWeakTable<Texture, Task<EnvironmentLight[]>> ExtractedLights = [];
 
     private readonly IGraphicsDevice _graphicsDevice;
     private readonly IMaterialTypeRegistry _materialTypes;
@@ -33,11 +33,15 @@ internal sealed class SkyboxRenderHandle : RenderHandle
     private Image? _lightsSource;
     private EnvironmentLight[] _extractedLights = [];
     private EnvironmentLight[] _lights = [];
+    private bool _hasPendingUploads;
     private float _lightsRotation;
     private IGpuTexture? _rotatedTexture;
     private IGpuRenderTarget[] _rotatedTargets = [];
     private float _rotatedAngle;
     private bool _rotatedComplete;
+
+    /// <inheritdoc/>
+    public override bool HasPendingUploads => _hasPendingUploads;
 
     internal IGpuTexture? Texture => _textureHandle?.BindableTexture;
 
@@ -70,6 +74,7 @@ internal sealed class SkyboxRenderHandle : RenderHandle
 
         _textureHandle = null;
         _mipLevels = 0;
+        _hasPendingUploads = false;
 
         if (!_skybox.Enabled || _skybox.Texture is not { } texture)
         {
@@ -85,7 +90,7 @@ internal sealed class SkyboxRenderHandle : RenderHandle
 
         if (image is not null && !ReferenceEquals(_lightsSource, image))
         {
-            ExtractedLights.AddOrUpdate(texture, EnvironmentLightExtractor.Extract(image));
+            ExtractedLights.AddOrUpdate(texture, Task.Run(() => EnvironmentLightExtractor.Extract(image)));
             ReleaseRotatedTexture();
         }
 
@@ -94,6 +99,7 @@ internal sealed class SkyboxRenderHandle : RenderHandle
         // The GPU copy is keyed by the texture rather than the scene, so switching previewed assets reuses the uploaded panorama.
         TextureRenderHandle textureHandle = SceneRenderResources.GetOrCreate(_graphicsDevice, texture, () => new TextureRenderHandle(_graphicsDevice, texture));
         textureHandle.Update(commandList);
+        _hasPendingUploads = textureHandle.HasPendingUploads;
 
         if (textureHandle.BindableTexture is null)
         {
@@ -104,7 +110,11 @@ internal sealed class SkyboxRenderHandle : RenderHandle
         _textureHandle	= textureHandle;
         _mipLevels		= textureHandle.MipLevels;
 
-        EnvironmentLight[] extractedLights = ExtractedLights.TryGetValue(texture, out EnvironmentLight[]? lights) ? lights : [];
+        ExtractedLights.TryGetValue(texture, out Task<EnvironmentLight[]>? lights);
+        bool lightsReady = lights is { IsCompleted: true };
+        _hasPendingUploads |= !lightsReady;
+
+        EnvironmentLight[] extractedLights = lightsReady ? lights!.Result : [];
 
         if (!ReferenceEquals(_extractedLights, extractedLights) || _lightsRotation != _skybox.Rotation)
         {

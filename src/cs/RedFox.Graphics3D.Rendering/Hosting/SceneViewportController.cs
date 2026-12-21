@@ -359,10 +359,14 @@ public sealed class SceneViewportController
 
         _scene.Update(deltaTime);
 
-        if (FitCameraAfterNextUpdate && RecomputeBounds())
+        if (FitCameraAfterNextUpdate)
         {
-            FitCameraAfterNextUpdate = false;
-            FitCameraToScene();
+            if (RefreshAnimatedSceneBounds || !HasBounds)
+            {
+                RecomputeBounds();
+            }
+
+            FitCameraAfterNextUpdate = !FitCameraToScene();
         }
     }
 }

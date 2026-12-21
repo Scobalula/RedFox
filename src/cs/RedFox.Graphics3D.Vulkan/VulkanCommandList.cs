@@ -9,7 +9,7 @@ namespace RedFox.Graphics3D.Vulkan;
 /// <summary>
 /// Records renderer commands into a Vulkan command buffer, tracking state the way the renderer expects an immediate-mode API to.
 /// </summary>
-public sealed unsafe class VulkanCommandList : ICommandList, IRayTracingCommandList, IDisposable
+public sealed unsafe class VulkanCommandList : ICommandList, IDisposable
 {
     private const int MaxLights = 4;
     private const int MaxShadowMaps = 4;
@@ -22,7 +22,6 @@ public sealed unsafe class VulkanCommandList : ICommandList, IRayTracingCommandL
 
     private readonly VulkanGraphicsDevice _device;
     private readonly CommandBuffer _commandBuffer;
-    private readonly VulkanRayTracer? _rayTracer;
     private readonly VulkanTexture?[] _textureSlots = new VulkanTexture?[MaxTextureSlots];
     private readonly VulkanBuffer?[] _vertexInputs = new VulkanBuffer?[MaxVertexInputs];
     private readonly VulkanBuffer?[] _storageBuffers = new VulkanBuffer?[MaxVertexInputs];
@@ -72,9 +71,6 @@ public sealed unsafe class VulkanCommandList : ICommandList, IRayTracingCommandL
     /// </summary>
     public CommandBuffer CommandBuffer => _commandBuffer;
 
-    /// <inheritdoc />
-    public bool SupportsRayTracing => _rayTracer != null;
-
     /// <summary>
     /// Initializes a new instance of the <see cref="VulkanCommandList"/> class.
     /// </summary>
@@ -84,7 +80,6 @@ public sealed unsafe class VulkanCommandList : ICommandList, IRayTracingCommandL
     {
         _device			= device;
         _commandBuffer	= commandBuffer;
-        _rayTracer		= device.Context.SupportsRayTracing ? new VulkanRayTracer(device) : null;
     }
 
     /// <inheritdoc />
@@ -476,22 +471,12 @@ public sealed unsafe class VulkanCommandList : ICommandList, IRayTracingCommandL
     /// <inheritdoc />
     public void DrawIndexed(int indexCount, int startIndex, int baseVertex)
     {
-        bool capture = _rayTracer is { IsCapturing: true } && TryCaptureRayTracingDraw(indexCount, startIndex, baseVertex);
-
         if (PrepareDraw())
         {
             IndexType indexType = _indexBuffer!.ElementType is GpuBufferElementType.UInt8 or GpuBufferElementType.UInt16 ? IndexType.Uint16 : IndexType.Uint32;
 
             _device.Context.Vk.CmdBindIndexBuffer(_commandBuffer, _indexBuffer.Handle, 0, indexType);
             _device.Context.Vk.CmdDrawIndexed(_commandBuffer, (uint)indexCount, 1, (uint)startIndex, baseVertex, 0);
-        }
-
-        if (capture)
-        {
-            _storageBuffers[0] = null;
-            _storageBuffers[1] = null;
-            SetInt("CaptureVertices", 0);
-            SetInt("HasPreviousVertices", 0);
         }
 
         ClearVertexInputs();
@@ -543,38 +528,8 @@ public sealed unsafe class VulkanCommandList : ICommandList, IRayTracingCommandL
     }
 
     /// <inheritdoc />
-    public void BeginRayTracingCapture(Matrix4x4 viewProjection)
-    {
-        _rayTracer!.BeginCapture(viewProjection);
-        _pipeline = null;
-    }
-
-    /// <inheritdoc />
-    public void TraceLighting(IGpuTexture depthTexture, IGpuTexture surfaceTexture, Vector3 cameraPosition, RayTracingQuality quality)
-    {
-        int denoisePasses = quality switch
-        {
-            RayTracingQuality.Low		=> 2,
-            RayTracingQuality.Medium	=> 3,
-            _							=> 4,
-        };
-
-        EnsureRecording();
-        EndRendering();
-
-        int lightCount = ApplyFallbackLight();
-        _rayTracer!.Trace(_commandBuffer, (VulkanTexture)depthTexture, (VulkanTexture)surfaceTexture, cameraPosition, denoisePasses, _lightDirectionsAndIntensity, _lightColors, lightCount, _environmentLightDirections, _environmentLightPowers, _environmentLightCount, _environmentMap, _environmentMipLevels, _environmentIntensity);
-        _pipeline = null;
-
-        SetGlobalTexture("RayTracedDiffuseMap", _rayTracer.DiffuseTexture);
-        SetGlobalTexture("RayTracedSpecularMap", _rayTracer.SpecularTexture);
-        SetGlobalTexture("RayTracedShadowMap", _rayTracer.ShadowTexture);
-    }
-
-    /// <inheritdoc />
     public void Dispose()
     {
-        _rayTracer?.Dispose();
         _shadowMap?.Dispose();
         _device.Context.Vk.FreeCommandBuffers(_device.Context.Device, _device.Context.CommandPool, 1, in _commandBuffer);
     }
@@ -880,7 +835,6 @@ public sealed unsafe class VulkanCommandList : ICommandList, IRayTracingCommandL
         }
 
         SetInt("EnvironmentLightCount", _environmentLightCount);
-        SetInt("RayTracingSurfacePass", _rayTracer is { IsCapturing: true } ? 1 : 0);
 
         bool shadowPass = _shadowPassIndex >= 0;
 
@@ -914,36 +868,6 @@ public sealed unsafe class VulkanCommandList : ICommandList, IRayTracingCommandL
         _lightDirectionsAndIntensity[0]	= new Vector4(TransformDirection(_fallbackLightDirection), _fallbackLightIntensity);
         _lightColors[0]					= _fallbackLightColor;
         return 1;
-    }
-
-    private bool TryCaptureRayTracingDraw(int indexCount, int startIndex, int baseVertex)
-    {
-        if (_pipeline is not { IsCompute: false, Topology: RedFox.Graphics3D.Rendering.PrimitiveTopology.Triangles } pipeline || _indexBuffer == null || !pipeline.HasUniform("CaptureVertices"))
-        {
-            return false;
-        }
-
-        ReadOnlySpan<VertexAttribute> attributes = pipeline.Attributes;
-        int positionSlot = 0;
-
-        while (positionSlot < attributes.Length && attributes[positionSlot].Name != "Positions")
-        {
-            positionSlot++;
-        }
-
-        if (positionSlot == attributes.Length || _vertexInputs[positionSlot] is not VulkanBuffer positions)
-        {
-            return false;
-        }
-
-        VulkanRayTracingCapture capture = _rayTracer!.Capture(pipeline, positions, attributes[positionSlot].StrideBytes, _indexBuffer, indexCount, startIndex, baseVertex, _textureSlots);
-
-        _storageBuffers[0] = capture.Current;
-        _storageBuffers[1] = capture.Previous;
-        SetInt("CaptureVertices", 1);
-        SetInt("HasPreviousVertices", capture.HasPrevious ? 1 : 0);
-        SetValue("PreviousViewProjection", _rayTracer.PreviousViewProjection);
-        return true;
     }
 
     private Vector3 TransformDirection(Vector3 direction)
