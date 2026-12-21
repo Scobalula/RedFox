@@ -14,20 +14,17 @@ public sealed unsafe class VulkanGraphicsDevice : IGraphicsDevice, IProgressiveT
 {
     private const int UniformRingSize = 16 * 1024 * 1024;
     private const int FrameUploadBudget = 16 * 1024 * 1024;
-    private const int MaxDescriptorSets = 8192;
 
     private readonly List<Action> _pendingDestroys = [];
     private readonly List<(Silk.NET.Vulkan.Buffer Buffer, VulkanMemoryAllocation Allocation)> _stagingBuffers = [];
     private readonly Dictionary<VulkanImageType, VulkanTexture> _dummyTextures = [];
     private readonly List<VulkanCommandList> _commandLists = [];
     private readonly Fence _fence;
-    private readonly List<DescriptorPool> _descriptorPools = [];
     private readonly List<VulkanHostBuffer> _uniformRings = [];
     private readonly uint _uniformAlignment;
     private readonly int _maxTextureSize;
     private CommandBuffer _uploadCommandBuffer;
     private bool _uploadRecording;
-    private int _descriptorPoolIndex;
     private int _uniformRingIndex;
     private int _uniformRingOffset;
     private VulkanTexture? _defaultDepth;
@@ -36,6 +33,11 @@ public sealed unsafe class VulkanGraphicsDevice : IGraphicsDevice, IProgressiveT
     /// Gets the Vulkan context.
     /// </summary>
     public VulkanContext Context { get; }
+
+    /// <summary>
+    /// Gets how many times resources have been destroyed. Descriptor sets written before the last time may refer to destroyed resources.
+    /// </summary>
+    public ulong DestroyCount { get; private set; }
 
     /// <summary>
     /// Gets the memory allocator.
@@ -99,7 +101,6 @@ public sealed unsafe class VulkanGraphicsDevice : IGraphicsDevice, IProgressiveT
         FenceCreateInfo fenceInfo = new() { SType = StructureType.FenceCreateInfo };
         VulkanContext.Check(vk.CreateFence(context.Device, in fenceInfo, null, out _fence), "create a fence");
 
-        _descriptorPools.Add(CreateDescriptorPool());
         _uploadCommandBuffer = AllocateCommandBuffer();
 
         LinearSampler	= CreateSampler(Filter.Linear, SamplerAddressMode.Repeat, false);
@@ -578,37 +579,6 @@ public sealed unsafe class VulkanGraphicsDevice : IGraphicsDevice, IProgressiveT
     }
 
     /// <summary>
-    /// Allocates a descriptor set that lives until the end of the frame.
-    /// </summary>
-    /// <param name="layout">The set layout.</param>
-    /// <returns>The descriptor set.</returns>
-    public DescriptorSet AllocateDescriptorSet(DescriptorSetLayout layout)
-    {
-        DescriptorSetAllocateInfo allocateInfo = new()
-        {
-            SType				= StructureType.DescriptorSetAllocateInfo,
-            DescriptorPool		= _descriptorPools[_descriptorPoolIndex],
-            DescriptorSetCount	= 1,
-            PSetLayouts			= &layout,
-        };
-
-        Result result = Context.Vk.AllocateDescriptorSets(Context.Device, in allocateInfo, out DescriptorSet set);
-        if (result is Result.ErrorOutOfPoolMemory or Result.ErrorFragmentedPool)
-        {
-            if (++_descriptorPoolIndex == _descriptorPools.Count)
-            {
-                _descriptorPools.Add(CreateDescriptorPool());
-            }
-
-            allocateInfo.DescriptorPool	= _descriptorPools[_descriptorPoolIndex];
-            result						= Context.Vk.AllocateDescriptorSets(Context.Device, in allocateInfo, out set);
-        }
-
-        VulkanContext.Check(result, "allocate a descriptor set");
-        return set;
-    }
-
-    /// <summary>
     /// Gets a texture to bind where a shader samples a slot with no texture.
     /// </summary>
     /// <param name="imageType">The image the sampler reads.</param>
@@ -729,11 +699,6 @@ public sealed unsafe class VulkanGraphicsDevice : IGraphicsDevice, IProgressiveT
             ring.Dispose();
         }
 
-        foreach (DescriptorPool pool in _descriptorPools)
-        {
-            vk.DestroyDescriptorPool(Context.Device, pool, null);
-        }
-
         vk.DestroySampler(Context.Device, LinearSampler, null);
         vk.DestroySampler(Context.Device, PointSampler, null);
         vk.DestroySampler(Context.Device, ClampSampler, null);
@@ -775,19 +740,21 @@ public sealed unsafe class VulkanGraphicsDevice : IGraphicsDevice, IProgressiveT
         }
 
         _stagingBuffers.Clear();
-        for (int i = 0; i <= _descriptorPoolIndex; i++)
-        {
-            VulkanContext.Check(Context.Vk.ResetDescriptorPool(Context.Device, _descriptorPools[i], 0), "reset a descriptor pool");
-        }
 
-        _descriptorPoolIndex	= 0;
-        _uniformRingIndex		= 0;
-        _uniformRingOffset		= 0;
+        _uniformRingIndex	= 0;
+        _uniformRingOffset	= 0;
         RunPendingDestroys();
     }
 
     private void RunPendingDestroys()
     {
+        if (_pendingDestroys.Count == 0)
+        {
+            return;
+        }
+
+        DestroyCount++;
+
         foreach (Action destroy in _pendingDestroys)
         {
             destroy();
@@ -830,27 +797,6 @@ public sealed unsafe class VulkanGraphicsDevice : IGraphicsDevice, IProgressiveT
 
         VulkanContext.Check(Context.Vk.AllocateCommandBuffers(Context.Device, in allocateInfo, out CommandBuffer commandBuffer), "allocate a command buffer");
         return commandBuffer;
-    }
-
-    private DescriptorPool CreateDescriptorPool()
-    {
-        DescriptorPoolSize* sizes = stackalloc DescriptorPoolSize[]
-        {
-            new DescriptorPoolSize(DescriptorType.UniformBuffer, MaxDescriptorSets * 4),
-            new DescriptorPoolSize(DescriptorType.CombinedImageSampler, MaxDescriptorSets * 16),
-            new DescriptorPoolSize(DescriptorType.StorageBuffer, MaxDescriptorSets * 2),
-        };
-
-        DescriptorPoolCreateInfo createInfo = new()
-        {
-            SType			= StructureType.DescriptorPoolCreateInfo,
-            MaxSets			= MaxDescriptorSets,
-            PoolSizeCount	= 3,
-            PPoolSizes		= sizes,
-        };
-
-        VulkanContext.Check(Context.Vk.CreateDescriptorPool(Context.Device, in createInfo, null, out DescriptorPool pool), "create a descriptor pool");
-        return pool;
     }
 
     private Sampler CreateSampler(Filter filter, SamplerAddressMode addressMode, bool compare)

@@ -11,6 +11,7 @@ namespace RedFox.Graphics3D.Vulkan;
 public sealed unsafe class VulkanPipelineState : IGpuPipelineState
 {
     private const int FirstStorageBinding = 32;
+    private const int InitialDescriptorSets = 16;
 
     private readonly VulkanGraphicsDevice _device;
     private readonly Dictionary<VulkanPipelineKey, Pipeline> _pipelines = [];
@@ -27,12 +28,22 @@ public sealed unsafe class VulkanPipelineState : IGpuPipelineState
     private readonly RedFox.Graphics3D.Rendering.BlendOp _blendOperation;
     private readonly CompareFunc _depthCompareFunc;
     private readonly bool _alphaToCoverage;
+    private readonly Dictionary<string, VulkanSamplerBinding> _samplersByName = new(StringComparer.Ordinal);
+    private readonly List<DescriptorPool> _descriptorPools = [];
+    private readonly List<DescriptorSet> _descriptorSets = [];
+    private readonly Dictionary<string, DescriptorSet> _writtenDescriptorSets = new(StringComparer.Ordinal);
     private Pipeline _computePipeline;
+    private ulong _destroyCount;
 
     /// <summary>
     /// Gets the descriptor set layout.
     /// </summary>
     public DescriptorSetLayout SetLayout { get; }
+
+    /// <summary>
+    /// Gets the template that writes a whole descriptor set: uniform blocks, then samplers, then storage buffers.
+    /// </summary>
+    public DescriptorUpdateTemplate DescriptorTemplate { get; }
 
     /// <summary>
     /// Gets the pipeline layout.
@@ -129,10 +140,11 @@ public sealed unsafe class VulkanPipelineState : IGpuPipelineState
         AddResources(new VulkanShaderReflection(vertexShader.Words, ShaderStageFlags.VertexBit, vertexShader.Name));
         AddResources(new VulkanShaderReflection(fragmentShader.Words, ShaderStageFlags.FragmentBit, fragmentShader.Name));
 
-        SetLayout		= CreateSetLayout();
-        Layout			= CreatePipelineLayout();
-        _vertexModule	= CreateModule(vertexShader.Words);
-        _fragmentModule	= CreateModule(fragmentShader.Words);
+        SetLayout			= CreateSetLayout();
+        DescriptorTemplate	= CreateDescriptorTemplate();
+        Layout				= CreatePipelineLayout();
+        _vertexModule		= CreateModule(vertexShader.Words);
+        _fragmentModule		= CreateModule(fragmentShader.Words);
     }
 
     /// <summary>
@@ -147,9 +159,10 @@ public sealed unsafe class VulkanPipelineState : IGpuPipelineState
 
         AddResources(new VulkanShaderReflection(computeShader.Words, ShaderStageFlags.ComputeBit, computeShader.Name));
 
-        SetLayout		= CreateSetLayout();
-        Layout			= CreatePipelineLayout();
-        _computeModule	= CreateModule(computeShader.Words);
+        SetLayout			= CreateSetLayout();
+        DescriptorTemplate	= CreateDescriptorTemplate();
+        Layout				= CreatePipelineLayout();
+        _computeModule		= CreateModule(computeShader.Words);
     }
 
     /// <inheritdoc />
@@ -200,9 +213,7 @@ public sealed unsafe class VulkanPipelineState : IGpuPipelineState
     /// <returns><see langword="true"/> when the pipeline has the sampler.</returns>
     public bool TrySetSamplerSlot(string name, int slot)
     {
-        VulkanSamplerBinding? sampler = Samplers.Find(binding => binding.Name == name);
-
-        if (sampler == null)
+        if (!_samplersByName.TryGetValue(name, out VulkanSamplerBinding? sampler))
         {
             return false;
         }
@@ -239,6 +250,45 @@ public sealed unsafe class VulkanPipelineState : IGpuPipelineState
         return pipeline;
     }
 
+    /// <summary>
+    /// Gets a descriptor set holding the descriptors, reusing one written earlier when nothing it could refer to has been destroyed.
+    /// </summary>
+    /// <param name="descriptors">The uniform blocks, then samplers, then storage buffers.</param>
+    /// <returns>The descriptor set.</returns>
+    internal DescriptorSet GetDescriptorSet(ReadOnlySpan<VulkanDescriptorInfo> descriptors)
+    {
+        if (_destroyCount != _device.DestroyCount)
+        {
+            _destroyCount = _device.DestroyCount;
+            _writtenDescriptorSets.Clear();
+        }
+
+        ReadOnlySpan<char> key = MemoryMarshal.Cast<VulkanDescriptorInfo, char>(descriptors);
+
+        if (_writtenDescriptorSets.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(key, out DescriptorSet set))
+        {
+            return set;
+        }
+
+        if (_writtenDescriptorSets.Count == _descriptorSets.Count)
+        {
+            AddDescriptorSets(Math.Max(InitialDescriptorSets, _descriptorSets.Count));
+        }
+
+        set = _descriptorSets[_writtenDescriptorSets.Count];
+
+        fixed (VulkanDescriptorInfo* data = descriptors)
+        {
+            if (data != null)
+            {
+                _device.Context.Vk.UpdateDescriptorSetWithTemplate(_device.Context.Device, set, DescriptorTemplate, data);
+            }
+        }
+
+        _writtenDescriptorSets.Add(key.ToString(), set);
+        return set;
+    }
+
     /// <inheritdoc />
     public void Dispose()
     {
@@ -267,6 +317,12 @@ public sealed unsafe class VulkanPipelineState : IGpuPipelineState
                 vk.DestroyShaderModule(device, module, null);
             }
 
+            foreach (DescriptorPool pool in _descriptorPools)
+            {
+                vk.DestroyDescriptorPool(device, pool, null);
+            }
+
+            vk.DestroyDescriptorUpdateTemplate(device, DescriptorTemplate, null);
             vk.DestroyPipelineLayout(device, Layout, null);
             vk.DestroyDescriptorSetLayout(device, SetLayout, null);
         });
@@ -288,6 +344,8 @@ public sealed unsafe class VulkanPipelineState : IGpuPipelineState
             }
         }
 
+        UniformBlocks.Sort((first, second) => first.Binding.CompareTo(second.Binding));
+
         foreach (VulkanSamplerBinding sampler in reflection.Samplers)
         {
             VulkanSamplerBinding? existing = Samplers.Find(binding => binding.Binding == sampler.Binding);
@@ -295,6 +353,7 @@ public sealed unsafe class VulkanPipelineState : IGpuPipelineState
             if (existing == null)
             {
                 Samplers.Add(sampler);
+                _samplersByName.TryAdd(sampler.Name, sampler);
             }
             else if (existing.Name != sampler.Name)
             {
@@ -318,13 +377,66 @@ public sealed unsafe class VulkanPipelineState : IGpuPipelineState
         }
     }
 
+    private void AddDescriptorSets(int count)
+    {
+        DescriptorPoolSize* sizes = stackalloc DescriptorPoolSize[3];
+        uint sizeCount = 0;
+
+        if (UniformBlocks.Count > 0)
+        {
+            sizes[sizeCount++] = new DescriptorPoolSize(DescriptorType.UniformBufferDynamic, (uint)(UniformBlocks.Count * count));
+        }
+
+        if (Samplers.Count > 0)
+        {
+            sizes[sizeCount++] = new DescriptorPoolSize(DescriptorType.CombinedImageSampler, (uint)(Samplers.Count * count));
+        }
+
+        if (StorageBuffers.Count > 0)
+        {
+            sizes[sizeCount++] = new DescriptorPoolSize(DescriptorType.StorageBuffer, (uint)(StorageBuffers.Count * count));
+        }
+
+        DescriptorPoolCreateInfo createInfo = new()
+        {
+            SType			= StructureType.DescriptorPoolCreateInfo,
+            MaxSets			= (uint)count,
+            PoolSizeCount	= sizeCount,
+            PPoolSizes		= sizes,
+        };
+
+        VulkanContext.Check(_device.Context.Vk.CreateDescriptorPool(_device.Context.Device, in createInfo, null, out DescriptorPool pool), "create a descriptor pool");
+        _descriptorPools.Add(pool);
+
+        DescriptorSetLayout[] layouts	= new DescriptorSetLayout[count];
+        DescriptorSet[] sets			= new DescriptorSet[count];
+
+        Array.Fill(layouts, SetLayout);
+
+        fixed (DescriptorSetLayout* layoutPointer = layouts)
+        fixed (DescriptorSet* setPointer = sets)
+        {
+            DescriptorSetAllocateInfo allocateInfo = new()
+            {
+                SType				= StructureType.DescriptorSetAllocateInfo,
+                DescriptorPool		= pool,
+                DescriptorSetCount	= (uint)count,
+                PSetLayouts			= layoutPointer,
+            };
+
+            VulkanContext.Check(_device.Context.Vk.AllocateDescriptorSets(_device.Context.Device, in allocateInfo, setPointer), "allocate descriptor sets");
+        }
+
+        _descriptorSets.AddRange(sets);
+    }
+
     private DescriptorSetLayout CreateSetLayout()
     {
         List<DescriptorSetLayoutBinding> bindings = [];
 
         foreach (VulkanUniformBlock block in UniformBlocks)
         {
-            bindings.Add(new DescriptorSetLayoutBinding((uint)block.Binding, DescriptorType.UniformBuffer, 1, block.Stage));
+            bindings.Add(new DescriptorSetLayoutBinding((uint)block.Binding, DescriptorType.UniformBufferDynamic, 1, block.Stage));
         }
 
         foreach (VulkanSamplerBinding sampler in Samplers)
@@ -351,6 +463,40 @@ public sealed unsafe class VulkanPipelineState : IGpuPipelineState
             VulkanContext.Check(_device.Context.Vk.CreateDescriptorSetLayout(_device.Context.Device, in createInfo, null, out DescriptorSetLayout layout), "create a descriptor set layout");
             return layout;
         }
+    }
+    private DescriptorUpdateTemplate CreateDescriptorTemplate()
+    {
+        DescriptorUpdateTemplateEntry[] entries =
+        [
+            .. UniformBlocks.Select((block, index) => CreateTemplateEntry(block.Binding, DescriptorType.UniformBufferDynamic, index)),
+            .. Samplers.Select((sampler, index) => CreateTemplateEntry(sampler.Binding, DescriptorType.CombinedImageSampler, UniformBlocks.Count + index)),
+            .. StorageBuffers.Values.Select((binding, index) => CreateTemplateEntry(binding, DescriptorType.StorageBuffer, UniformBlocks.Count + Samplers.Count + index)),
+        ];
+
+        if (entries.Length == 0)
+        {
+            return default;
+        }
+
+        fixed (DescriptorUpdateTemplateEntry* pointer = entries)
+        {
+            DescriptorUpdateTemplateCreateInfo createInfo = new()
+            {
+                SType						= StructureType.DescriptorUpdateTemplateCreateInfo,
+                DescriptorUpdateEntryCount	= (uint)entries.Length,
+                PDescriptorUpdateEntries	= pointer,
+                TemplateType				= DescriptorUpdateTemplateType.DescriptorSet,
+                DescriptorSetLayout			= SetLayout,
+            };
+
+            VulkanContext.Check(_device.Context.Vk.CreateDescriptorUpdateTemplate(_device.Context.Device, in createInfo, null, out DescriptorUpdateTemplate template), "create a descriptor update template");
+            return template;
+        }
+    }
+
+    private static DescriptorUpdateTemplateEntry CreateTemplateEntry(int binding, DescriptorType type, int index)
+    {
+        return new DescriptorUpdateTemplateEntry((uint)binding, 0, 1, type, (nuint)(index * sizeof(VulkanDescriptorInfo)), (nuint)sizeof(VulkanDescriptorInfo));
     }
 
     private PipelineLayout CreatePipelineLayout()

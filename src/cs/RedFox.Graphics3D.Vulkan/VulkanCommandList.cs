@@ -39,6 +39,8 @@ public sealed unsafe class VulkanCommandList : ICommandList, IDisposable
     private VulkanTexture? _shadowMap;
     private VulkanBuffer? _indexBuffer;
     private Rect2D _viewport;
+    private Rect2D _boundViewport;
+    private Pipeline _boundPipeline;
     private bool _recording;
     private Vector3 _ambientColor;
     private Vector3 _fallbackLightColor = Vector3.One;
@@ -493,11 +495,10 @@ public sealed unsafe class VulkanCommandList : ICommandList, IDisposable
         EnsureRecording();
         EndRendering();
 
-        DescriptorSet set = WriteDescriptorSet(pipeline);
         Vk vk = _device.Context.Vk;
 
         vk.CmdBindPipeline(_commandBuffer, PipelineBindPoint.Compute, pipeline.GetPipeline(default));
-        vk.CmdBindDescriptorSets(_commandBuffer, PipelineBindPoint.Compute, pipeline.Layout, 0, 1, in set, 0, null);
+        BindDescriptorSet(pipeline, PipelineBindPoint.Compute);
         vk.CmdDispatch(_commandBuffer, (uint)groupCountX, (uint)groupCountY, (uint)groupCountZ);
     }
 
@@ -548,7 +549,9 @@ public sealed unsafe class VulkanCommandList : ICommandList, IDisposable
         };
 
         _device.Context.Vk.BeginCommandBuffer(_commandBuffer, in beginInfo);
-        _recording = true;
+        _boundPipeline	= default;
+        _boundViewport	= default;
+        _recording		= true;
     }
 
     private VulkanRenderTarget GetDefaultTarget()
@@ -648,16 +651,26 @@ public sealed unsafe class VulkanCommandList : ICommandList, IDisposable
         VulkanPipelineKey key		= new(colorFormat, depthFormat, target.SampleCount, _frontFaceWinding == FaceWinding.CounterClockwise, _shadowPassIndex >= 0);
 
         Vk vk = _device.Context.Vk;
-        DescriptorSet set = WriteDescriptorSet(pipeline);
 
-        vk.CmdBindPipeline(_commandBuffer, PipelineBindPoint.Graphics, pipeline.GetPipeline(key));
-        vk.CmdBindDescriptorSets(_commandBuffer, PipelineBindPoint.Graphics, pipeline.Layout, 0, 1, in set, 0, null);
+        Pipeline nextPipeline = pipeline.GetPipeline(key);
 
-        Viewport viewport = new(_viewport.Offset.X, _viewport.Offset.Y, _viewport.Extent.Width, _viewport.Extent.Height, 0.0f, 1.0f);
-        Rect2D scissor = _viewport;
+        if (nextPipeline.Handle != _boundPipeline.Handle)
+        {
+            vk.CmdBindPipeline(_commandBuffer, PipelineBindPoint.Graphics, nextPipeline);
+            _boundPipeline = nextPipeline;
+        }
 
-        vk.CmdSetViewport(_commandBuffer, 0, 1, in viewport);
-        vk.CmdSetScissor(_commandBuffer, 0, 1, in scissor);
+        BindDescriptorSet(pipeline, PipelineBindPoint.Graphics);
+
+        if (!_viewport.Equals(_boundViewport))
+        {
+            Viewport viewport = new(_viewport.Offset.X, _viewport.Offset.Y, _viewport.Extent.Width, _viewport.Extent.Height, 0.0f, 1.0f);
+            Rect2D scissor = _viewport;
+
+            vk.CmdSetViewport(_commandBuffer, 0, 1, in viewport);
+            vk.CmdSetScissor(_commandBuffer, 0, 1, in scissor);
+            _boundViewport = _viewport;
+        }
 
         ReadOnlySpan<VertexAttribute> attributes = pipeline.Attributes;
 
@@ -711,34 +724,25 @@ public sealed unsafe class VulkanCommandList : ICommandList, IDisposable
         return matches ? texture : _device.GetDummyTexture(imageType);
     }
 
-    private DescriptorSet WriteDescriptorSet(VulkanPipelineState pipeline)
+    private void BindDescriptorSet(VulkanPipelineState pipeline, PipelineBindPoint bindPoint)
     {
-        DescriptorSet set = _device.AllocateDescriptorSet(pipeline.SetLayout);
-        int writeCount = pipeline.UniformBlocks.Count + pipeline.Samplers.Count + pipeline.StorageBuffers.Count;
-        WriteDescriptorSet* writes = stackalloc WriteDescriptorSet[Math.Max(1, writeCount)];
-        DescriptorBufferInfo* bufferInfos = stackalloc DescriptorBufferInfo[Math.Max(1, pipeline.UniformBlocks.Count + pipeline.StorageBuffers.Count)];
-        DescriptorImageInfo* imageInfos = stackalloc DescriptorImageInfo[Math.Max(1, pipeline.Samplers.Count)];
-        int write = 0;
-        int bufferIndex = 0;
+        Span<VulkanDescriptorInfo> descriptors = stackalloc VulkanDescriptorInfo[pipeline.UniformBlocks.Count + pipeline.Samplers.Count + pipeline.StorageBuffers.Count];
+        uint* uniformOffsets = stackalloc uint[pipeline.UniformBlocks.Count];
+        int index = 0;
 
         foreach (VulkanUniformBlock block in pipeline.UniformBlocks)
         {
-            ulong offset = _device.WriteUniforms(block.Data, out Silk.NET.Vulkan.Buffer ring);
-
-            bufferInfos[bufferIndex] = new DescriptorBufferInfo(ring, offset, (ulong)Math.Max(16, block.Data.Length));
-            writes[write++] = new WriteDescriptorSet(StructureType.WriteDescriptorSet, null, set, (uint)block.Binding, 0, 1, DescriptorType.UniformBuffer, null, &bufferInfos[bufferIndex++]);
+            uniformOffsets[index] = (uint)_device.WriteUniforms(block.Data, out Silk.NET.Vulkan.Buffer ring);
+            descriptors[index++].Buffer = new DescriptorBufferInfo(ring, 0, (ulong)Math.Max(16, block.Data.Length));
         }
 
-        for (int i = 0; i < pipeline.Samplers.Count; i++)
+        foreach (VulkanSamplerBinding sampler in pipeline.Samplers)
         {
-            VulkanSamplerBinding sampler = pipeline.Samplers[i];
             VulkanTexture texture = GetSamplerTexture(sampler);
-
-            imageInfos[i] = new DescriptorImageInfo(GetSampler(texture, sampler.ImageType), texture.View, ImageLayout.ShaderReadOnlyOptimal);
-            writes[write++] = new WriteDescriptorSet(StructureType.WriteDescriptorSet, null, set, (uint)sampler.Binding, 0, 1, DescriptorType.CombinedImageSampler, &imageInfos[i], null);
+            descriptors[index++].Image = new DescriptorImageInfo(GetSampler(texture, sampler.ImageType), texture.View, ImageLayout.ShaderReadOnlyOptimal);
         }
 
-        foreach ((int slot, int binding) in pipeline.StorageBuffers)
+        foreach ((int slot, int _) in pipeline.StorageBuffers)
         {
             VulkanBuffer? buffer = _storageBuffers[slot];
 
@@ -748,13 +752,11 @@ public sealed unsafe class VulkanCommandList : ICommandList, IDisposable
             }
 
             buffer ??= _device.ZeroVertexBuffer;
-
-            bufferInfos[bufferIndex] = new DescriptorBufferInfo(buffer.Handle, 0, Vk.WholeSize);
-            writes[write++] = new WriteDescriptorSet(StructureType.WriteDescriptorSet, null, set, (uint)binding, 0, 1, DescriptorType.StorageBuffer, null, &bufferInfos[bufferIndex++]);
+            descriptors[index++].Buffer = new DescriptorBufferInfo(buffer.Handle, 0, Vk.WholeSize);
         }
 
-        _device.Context.Vk.UpdateDescriptorSets(_device.Context.Device, (uint)write, writes, 0, null);
-        return set;
+        DescriptorSet set = pipeline.GetDescriptorSet(descriptors);
+        _device.Context.Vk.CmdBindDescriptorSets(_commandBuffer, bindPoint, pipeline.Layout, 0, 1, in set, (uint)pipeline.UniformBlocks.Count, uniformOffsets);
     }
 
     private Sampler GetSampler(VulkanTexture texture, VulkanImageType imageType)
