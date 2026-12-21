@@ -15,4 +15,9 @@ public enum SceneTranslatorContent
     /// The translator supports animations.
     /// </summary>
     Animation = 2,
+
+    /// <summary>
+    /// The translator can write animation curves without the skeleton they animate.
+    /// </summary>
+    RawAnimation = 4,
 }

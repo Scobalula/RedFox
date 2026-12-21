@@ -5,8 +5,6 @@ using RedFox.Audio;
 using RedFox.Audio.Flac;
 using RedFox.Audio.IO;
 using RedFox.Audio.IO.Wav;
-using RedFox.GameExtraction;
-using RedFox.GameExtraction.AssetHandlers;
 
 namespace RedFox.Tests.Audio;
 
@@ -104,14 +102,14 @@ public sealed class FlacAudioTranslatorTests
     {
         FlacAudioTranslator translator = new();
         AudioClip source = new(CreateSignal(new AudioFormat(44100, 2), SampleFormat.Int16, 2000)) { LoopStart = 1, LoopEnd = 2 };
-        source.Tags["TITLE"] = "Théme";
+        source.Tags["TITLE"] = "Thï¿½me";
         source.Tags["Artist"] = "RedFox";
 
         byte[] file = Write(translator, source);
         AudioClip clip = translator.Read(file);
 
         Assert.Equal(2, clip.Tags.Count);
-        Assert.Equal("Théme", clip.Tags["title"]);
+        Assert.Equal("Thï¿½me", clip.Tags["title"]);
         Assert.Equal("RedFox", clip.Tags["ARTIST"]);
         Assert.Equal(file, Write(translator, clip));
 
@@ -125,7 +123,7 @@ public sealed class FlacAudioTranslatorTests
     [Fact]
     public void Manager_FlacToWavToFlac_KeepsTags()
     {
-        AudioTranslatorManager manager = new AudioTranslatorService().Manager;
+        AudioTranslatorManager manager = CreateManager();
         AudioClip source = new(CreateSignal(new AudioFormat(22050, 1), SampleFormat.Int16, 500));
         source.Tags["TITLE"] = "Intro";
         source.Tags["COMMENT"] = "Looping";
@@ -139,27 +137,6 @@ public sealed class FlacAudioTranslatorTests
         Assert.Equal(2, wav.Tags.Count);
         Assert.Equal("Intro", result.Tags["TITLE"]);
         Assert.Equal("Looping", result.Tags["COMMENT"]);
-    }
-
-    [Fact]
-    public void ExportClip_WritesEveryFormat()
-    {
-        string directory = Directory.CreateTempSubdirectory().FullName;
-        AudioTranslatorManager manager = new AudioTranslatorService().Manager;
-        AudioBuffer source = CreateSignal(new AudioFormat(22050, 2), SampleFormat.Int16, 500);
-        AudioClip clip = ReadBack(manager, new AudioClip(source), "clip.flac");
-
-        try
-        {
-            AudioClipHandler.ExportClip(clip, [".wav", ".flac"], manager, Path.Combine(directory, "sub", "clip.snd"), true);
-
-            Assert.Null(manager.Read(Path.Combine(directory, "sub", "clip.wav")).Encoded);
-            Assert.Equal(source.Data.ToArray(), manager.Read(Path.Combine(directory, "sub", "clip.flac")).GetBuffer().Data.ToArray());
-        }
-        finally
-        {
-            Directory.Delete(directory, true);
-        }
     }
 
     [Fact]
@@ -306,6 +283,14 @@ public sealed class FlacAudioTranslatorTests
         using MemoryStream stream = new();
         translator.Write(stream, clip, options);
         return stream.ToArray();
+    }
+
+    private static AudioTranslatorManager CreateManager()
+    {
+        AudioTranslatorManager manager = new();
+        manager.Register(new WavAudioTranslator());
+        manager.Register(new FlacAudioTranslator());
+        return manager;
     }
 
     private static AudioClip ReadBack(AudioTranslatorManager manager, AudioClip clip, string fileName)

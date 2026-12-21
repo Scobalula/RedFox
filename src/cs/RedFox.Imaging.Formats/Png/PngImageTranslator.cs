@@ -167,6 +167,12 @@ public sealed class PngImageTranslator : ImageTranslator
         int height = slice.Height;
         int pixelCount = checked(width * height);
 
+        if (image.Format is ImageFormat.R16Unorm or ImageFormat.R16G16B16A16Unorm)
+        {
+            WriteSixteenBitImage(stream, slice, image.Format, width, height, adaptiveCompressionLevel);
+            return;
+        }
+
         var rgba = Rgba8PixelConverter.Extract(slice, image.Format, "PNG");
 
         if (pixelCount >= PngConstants.FastWriteModeMinPixels)
@@ -207,6 +213,47 @@ public sealed class PngImageTranslator : ImageTranslator
         var filtered = PngScanlineProcessor.ApplyAdaptiveFiltering(scanlineData, width, height, selection.ColorType, selection.BitDepth);
         PngChunkWriter.WriteCompressedIdat(stream, filtered, adaptiveCompressionLevel);
         PngChunkWriter.WriteChunk(stream, "IEND", []);
+    }
+
+    private static void WriteSixteenBitImage(Stream stream, in ImageSlice slice, ImageFormat format, int width, int height, CompressionLevel compressionLevel)
+    {
+        ReadOnlySpan<byte> source	= slice.PixelSpan;
+        int sourceChannels			= format == ImageFormat.R16Unorm ? 1 : 4;
+        bool opaque					= sourceChannels == 1 || IsOpaque(source, slice.RowPitch, width, height);
+        byte colorType				= sourceChannels == 1 ? (byte)0 : opaque ? (byte)2 : (byte)6;
+        int channels				= PngFormatValidator.GetChannelCount(colorType);
+        byte[] scanlines			= new byte[checked(width * height * channels * 2)];
+
+        for (int y = 0; y < height; y++)
+        {
+            for (int x = 0; x < width; x++)
+            {
+                for (int c = 0; c < channels; c++)
+                {
+                    ushort value = BinaryPrimitives.ReadUInt16LittleEndian(source.Slice(y * slice.RowPitch + (x * sourceChannels + c) * 2));
+                    BinaryPrimitives.WriteUInt16BigEndian(scanlines.AsSpan(((y * width + x) * channels + c) * 2), value);
+                }
+            }
+        }
+
+        stream.Write(PngConstants.PngSignature);
+        PngChunkWriter.WriteIHDR(stream, width, height, bitDepth: 16, colorType, interlaceMethod: 0);
+        PngChunkWriter.WriteCompressedIdat(stream, PngScanlineProcessor.ApplyAdaptiveFiltering(scanlines, width, height, colorType, 16), compressionLevel);
+        PngChunkWriter.WriteChunk(stream, "IEND", []);
+    }
+
+    private static bool IsOpaque(ReadOnlySpan<byte> source, int rowPitch, int width, int height)
+    {
+        for (int y = 0; y < height; y++)
+        {
+            for (int x = 0; x < width; x++)
+            {
+                if (BinaryPrimitives.ReadUInt16LittleEndian(source.Slice(y * rowPitch + x * 8 + 6)) != ushort.MaxValue)
+                    return false;
+            }
+        }
+
+        return true;
     }
 
     private static CompressionLevel ResolveCompressionLevel(ImageCompressionPreference compressionPreference, CompressionLevel defaultLevel)

@@ -23,7 +23,7 @@ public sealed class WiltAnimTranslator : SceneTranslator
     public override IReadOnlyList<string> Extensions => [".wiltanim"];
 
     /// <inheritdoc/>
-    public override SceneTranslatorContent Content => SceneTranslatorContent.Animation;
+    public override SceneTranslatorContent Content => SceneTranslatorContent.Animation | SceneTranslatorContent.RawAnimation;
 
     /// <inheritdoc/>
     public override ReadOnlySpan<byte> MagicValue => "WLTA"u8;

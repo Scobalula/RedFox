@@ -146,11 +146,19 @@ public sealed class ImageRenderer : IDisposable
         return format is ImageFormat.BC5Typeless or ImageFormat.BC5Unorm or ImageFormat.BC5Snorm or ImageFormat.R8G8Unorm or ImageFormat.R8G8Snorm or ImageFormat.R16G16Unorm or ImageFormat.R16G16Snorm or ImageFormat.R16G16Float;
     }
 
+    /// <summary>
+    /// Compiles the pipeline by drawing an image into the default render target.
+    /// </summary>
     public void PreparePipeline()
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        EnsurePipeline();
+        Render(new Image(1, 1, ImageFormat.R8G8B8A8Unorm).GetSlice(0), Vector2.Zero, 1.0f, new ImageViewOptions(Vector4.One, 0.0f, false, false, false));
+        ReleaseTexture();
     }
+
+    /// <summary>
+    /// Releases the uploaded image and keeps the pipeline for the next one.
+    /// </summary>
+    public void ReleaseTexture() => UpdateTexture(null, null);
 
     /// <inheritdoc/>
     public void Dispose()

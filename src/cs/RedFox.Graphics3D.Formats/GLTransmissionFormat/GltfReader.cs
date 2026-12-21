@@ -487,7 +487,8 @@ public sealed class GltfReader
                 matName = $"{matName}_{i}";
 
             Material mat = model.AddNode<Material>(matName);
-            mat.DoubleSided = gltfMat.DoubleSided;
+            mat.DoubleSided	= gltfMat.DoubleSided;
+            mat.AlphaCutoff	= gltfMat.AlphaMode == "MASK" ? gltfMat.AlphaCutoff : null;
 
             mat.DiffuseColor = new Vector4(gltfMat.BaseColorFactor[0], gltfMat.BaseColorFactor[1], gltfMat.BaseColorFactor[2], gltfMat.BaseColorFactor[3]);
 

@@ -1,0 +1,10 @@
+#version 460
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+
+#include "Shadows.glsl"
+#include "AmbientOcclusion.glsl"
+#include "ColorSpace.glsl"
+#include "Environment.glsl"
+#include "Pbr.glsl"

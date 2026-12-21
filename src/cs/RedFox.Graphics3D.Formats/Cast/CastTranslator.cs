@@ -16,6 +16,9 @@ public sealed class CastTranslator : SceneTranslator
     public override string Name => "Cast";
 
     /// <inheritdoc/>
+    public override SceneTranslatorContent Content => SceneTranslatorContent.Model | SceneTranslatorContent.Animation | SceneTranslatorContent.RawAnimation;
+
+    /// <inheritdoc/>
     public override bool CanRead => true;
 
     /// <inheritdoc/>

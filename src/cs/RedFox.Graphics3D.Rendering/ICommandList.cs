@@ -26,6 +26,15 @@ public interface ICommandList
     void SetViewport(int width, int height);
 
     /// <summary>
+    /// Sets the active viewport rectangle in pixels.
+    /// </summary>
+    /// <param name="x">The left edge of the viewport in pixels.</param>
+    /// <param name="y">The vertical offset of the viewport from the framebuffer origin in pixels.</param>
+    /// <param name="width">The viewport width in pixels.</param>
+    /// <param name="height">The viewport height in pixels.</param>
+    void SetViewport(int x, int y, int width, int height);
+
+    /// <summary>
     /// Sets the active render target.
     /// </summary>
     /// <param name="renderTarget">The render target to bind, or <see langword="null"/> for the default target.</param>
@@ -83,6 +92,12 @@ public interface ICommandList
     /// </summary>
     /// <param name="enabled">Whether flat shading is enabled.</param>
     void SetUseFlatShading(bool enabled);
+
+    /// <summary>
+    /// Sets which material channel surfaces are drawn with.
+    /// </summary>
+    /// <param name="channel">The channel to draw.</param>
+    void SetMaterialChannel(MaterialChannel channel);
 
     void SetEnvironmentMap(IGpuTexture? texture, int mipLevels, float intensity);
 

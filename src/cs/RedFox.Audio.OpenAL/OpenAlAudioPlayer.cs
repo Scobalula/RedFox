@@ -20,8 +20,10 @@ namespace RedFox.Audio.OpenAL;
 public sealed unsafe class OpenAlAudioPlayer : IAudioPlayer
 {
     private const int BufferCount = 4;
-    private const int BufferMilliseconds = 250;
-    private const int PumpIntervalMilliseconds = 20;
+    private const int DefaultBufferMilliseconds = 250;
+    private const int MaxPumpIntervalMilliseconds = 20;
+    private const BufferFormat MonoFloat32 = (BufferFormat)0x10010;
+    private const BufferFormat StereoFloat32 = (BufferFormat)0x10011;
 
     private readonly OpenAlDevice _device;
     private readonly AL _al;
@@ -30,12 +32,14 @@ public sealed unsafe class OpenAlAudioPlayer : IAudioPlayer
     private readonly Queue<QueuedBuffer> _queuedBuffers = new();
     private readonly Lock _lock = new();
     private readonly Thread _pump;
+    private readonly int _bufferMilliseconds;
+    private readonly int _pumpIntervalMilliseconds;
     private AudioClip? _clip;
     private AudioDecoder? _decoder;
     private BufferFormat _bufferFormat;
     private byte[] _decoded = [];
-    private short[] _converted = [];
-    private short[] _output = [];
+    private float[] _converted = [];
+    private float[] _output = [];
     private int _bufferFrames;
     private long _nextFrame;
     private long? _pendingSeek;
@@ -47,10 +51,31 @@ public sealed unsafe class OpenAlAudioPlayer : IAudioPlayer
     /// Creates a streaming source on the default OpenAL output device, which is shared by every player in the process, and starts the thread that keeps it fed.
     /// </summary>
     /// <exception cref="AudioException">Thrown when no output device can be opened.</exception>
-    public OpenAlAudioPlayer()
+    public OpenAlAudioPlayer() : this(DefaultBufferMilliseconds)
     {
+    }
+
+    /// <summary>
+    /// Creates a streaming source on the default OpenAL output device, decoding <paramref name="bufferMilliseconds"/> of audio per queued buffer.
+    /// Smaller buffers lower latency for live sources at the cost of more frequent refills.
+    /// </summary>
+    /// <param name="bufferMilliseconds">The length of each of the queued buffers, in milliseconds.</param>
+    /// <exception cref="AudioException">Thrown when no output device can be opened or it does not support float32 buffers.</exception>
+    public OpenAlAudioPlayer(int bufferMilliseconds)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(bufferMilliseconds);
+
+        _bufferMilliseconds = bufferMilliseconds;
+        _pumpIntervalMilliseconds = Math.Clamp(bufferMilliseconds / 2, 1, MaxPumpIntervalMilliseconds);
         _device = OpenAlDevice.Acquire();
         _al = _device.Al;
+
+        if (!_al.IsExtensionPresent("AL_EXT_FLOAT32"))
+        {
+            _device.Release();
+            throw new AudioException("The OpenAL device does not support float32 buffers (AL_EXT_FLOAT32).");
+        }
+
         _source = _al.GenSource();
 
         for (int i = 0; i < BufferCount; i++)
@@ -128,10 +153,10 @@ public sealed unsafe class OpenAlAudioPlayer : IAudioPlayer
             _clip = clip;
             _state = AudioPlaybackState.Stopped;
             _pendingSeek = null;
-            _bufferFormat = outputChannels == 1 ? BufferFormat.Mono16 : BufferFormat.Stereo16;
-            _bufferFrames = clip.Format.SampleRate * BufferMilliseconds / 1000;
-            _converted = new short[_bufferFrames * channels];
-            _output = channels > 2 ? new short[_bufferFrames * outputChannels] : _converted;
+            _bufferFormat = outputChannels == 1 ? MonoFloat32 : StereoFloat32;
+            _bufferFrames = clip.Format.SampleRate * _bufferMilliseconds / 1000;
+            _converted = new float[_bufferFrames * channels];
+            _output = channels > 2 ? new float[_bufferFrames * outputChannels] : _converted;
             Duration = clip.Duration;
 
             Restart(0);
@@ -223,7 +248,7 @@ public sealed unsafe class OpenAlAudioPlayer : IAudioPlayer
                     Update();
             }
 
-            Thread.Sleep(PumpIntervalMilliseconds);
+            Thread.Sleep(_pumpIntervalMilliseconds);
         }
     }
 
@@ -313,10 +338,10 @@ public sealed unsafe class OpenAlAudioPlayer : IAudioPlayer
             }
 
             uint buffer = _freeBuffers.Pop();
-            int sampleCount = frames * (_bufferFormat == BufferFormat.Mono16 ? 1 : 2);
+            int sampleCount = frames * (_bufferFormat == MonoFloat32 ? 1 : 2);
 
-            fixed (short* pointer = _output)
-                _al.BufferData(buffer, _bufferFormat, pointer, sampleCount * sizeof(short), _clip!.Format.SampleRate);
+            fixed (float* pointer = _output)
+                _al.BufferData(buffer, _bufferFormat, pointer, sampleCount * sizeof(float), _clip!.Format.SampleRate);
 
             _al.SourceQueueBuffers(_source, 1, &buffer);
             _queuedBuffers.Enqueue(new QueuedBuffer(buffer, startFrame, frames));
@@ -341,7 +366,7 @@ public sealed unsafe class OpenAlAudioPlayer : IAudioPlayer
             frames += read;
         }
 
-        SampleConverter.Convert(_decoded.AsSpan(0, frames * bytesPerFrame), decoder.SampleFormat, MemoryMarshal.AsBytes(_converted.AsSpan()), SampleFormat.Int16);
+        SampleConverter.Convert(_decoded.AsSpan(0, frames * bytesPerFrame), decoder.SampleFormat, MemoryMarshal.AsBytes(_converted.AsSpan()), SampleFormat.Float32);
 
         if (channels > 2)
         {

@@ -109,6 +109,9 @@ public static class FbxAnimationExporter
                 sampled[track] = new FbxSampledTrack(node, frameCount);
         }
 
+        if (sampled.Count == 0 && animation.Tracks.Count > 0)
+            throw new InvalidDataException($"Cannot write animation '{animation.Name}' as FBX because the scene has none of its bones. Export it to a raw animation format such as SEAnim or Cast.");
+
         for (int i = 0; i < frameCount; i++)
         {
             float frame = firstFrame + i;

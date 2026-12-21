@@ -3,7 +3,7 @@ using RedFox.Graphics3D.Rendering;
 namespace RedFox.Graphics3D.Avalonia;
 
 /// <summary>
-/// Provides data for an Avalonia OpenGL renderer frame.
+/// Provides data for an Avalonia Vulkan renderer frame.
 /// </summary>
 /// <param name="renderer">The active scene renderer.</param>
 /// <param name="scene">The scene rendered this frame.</param>

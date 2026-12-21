@@ -1,0 +1,164 @@
+<?xml version="1.0"?>
+<doc>
+    <assembly>
+        <name>RedFox.UI</name>
+    </assembly>
+    <members>
+        <member name="T:RedFox.UI.Controls.OverflowToolBar">
+            <summary>
+            Lays out toolbar buttons and separators in a single row, moving the ones that do not fit into an overflow dropdown.
+            </summary>
+        </member>
+        <member name="F:RedFox.UI.Controls.OverflowToolBar.SpacingProperty">
+            <summary>
+            Defines the <see cref="P:RedFox.UI.Controls.OverflowToolBar.Spacing"/> property.
+            </summary>
+        </member>
+        <member name="P:RedFox.UI.Controls.OverflowToolBar.Spacing">
+            <summary>
+            Gets or sets the horizontal space between items.
+            </summary>
+        </member>
+        <member name="M:RedFox.UI.Controls.OverflowToolBar.#ctor">
+            <summary>
+            Initializes a new instance of the <see cref="T:RedFox.UI.Controls.OverflowToolBar"/> class.
+            </summary>
+        </member>
+        <member name="M:RedFox.UI.Controls.OverflowToolBar.OnAttachedToVisualTree(Avalonia.VisualTreeAttachmentEventArgs)">
+            <inheritdoc/>
+        </member>
+        <member name="M:RedFox.UI.Controls.OverflowToolBar.MeasureOverride(Avalonia.Size)">
+            <inheritdoc/>
+        </member>
+        <member name="M:RedFox.UI.Controls.OverflowToolBar.ArrangeOverride(Avalonia.Size)">
+            <inheritdoc/>
+        </member>
+        <member name="T:RedFox.UI.Controls.WindowTitleBar">
+            <summary>
+            Draws the window title bar with an optional icon, a title and caption buttons. The host window needs the custom-chrome class.
+            </summary>
+        </member>
+        <member name="F:RedFox.UI.Controls.WindowTitleBar.IconProperty">
+            <summary>
+            Defines the <see cref="P:RedFox.UI.Controls.WindowTitleBar.Icon"/> property.
+            </summary>
+        </member>
+        <member name="F:RedFox.UI.Controls.WindowTitleBar.GlyphProperty">
+            <summary>
+            Defines the <see cref="P:RedFox.UI.Controls.WindowTitleBar.Glyph"/> property.
+            </summary>
+        </member>
+        <member name="F:RedFox.UI.Controls.WindowTitleBar.TitleProperty">
+            <summary>
+            Defines the <see cref="P:RedFox.UI.Controls.WindowTitleBar.Title"/> property.
+            </summary>
+        </member>
+        <member name="F:RedFox.UI.Controls.WindowTitleBar.IsMaximizedProperty">
+            <summary>
+            Defines the <see cref="P:RedFox.UI.Controls.WindowTitleBar.IsMaximized"/> property.
+            </summary>
+        </member>
+        <member name="P:RedFox.UI.Controls.WindowTitleBar.Icon">
+            <summary>
+            Gets or sets the application icon shown before the title.
+            </summary>
+        </member>
+        <member name="P:RedFox.UI.Controls.WindowTitleBar.Glyph">
+            <summary>
+            Gets or sets a vector icon shown before the title when no <see cref="P:RedFox.UI.Controls.WindowTitleBar.Icon"/> is set.
+            </summary>
+        </member>
+        <member name="P:RedFox.UI.Controls.WindowTitleBar.Title">
+            <summary>
+            Gets or sets the title text. Uses the host window title when not set.
+            </summary>
+        </member>
+        <member name="P:RedFox.UI.Controls.WindowTitleBar.IsMaximized">
+            <summary>
+            Gets whether the host window is maximised.
+            </summary>
+        </member>
+        <member name="M:RedFox.UI.Controls.WindowTitleBar.#ctor">
+            <summary>
+            Initializes a new instance of the <see cref="T:RedFox.UI.Controls.WindowTitleBar"/> class.
+            </summary>
+        </member>
+        <member name="M:RedFox.UI.Controls.WindowTitleBar.OnAttachedToVisualTree(Avalonia.VisualTreeAttachmentEventArgs)">
+            <inheritdoc/>
+        </member>
+        <member name="M:RedFox.UI.Controls.WindowTitleBar.OnDetachedFromVisualTree(Avalonia.VisualTreeAttachmentEventArgs)">
+            <inheritdoc/>
+        </member>
+        <member name="M:RedFox.UI.Controls.WindowTitleBar.InitializeComponent(System.Boolean)">
+            <summary>
+            Wires up the controls and optionally loads XAML markup and attaches dev tools (if Avalonia.Diagnostics package is referenced).
+            </summary>
+            <param name="loadXaml">Should the XAML be loaded into the component.</param>
+        </member>
+        <member name="T:RedFox.UI.InterfaceTheme">
+            <summary>
+            Defines the interface themes an application can select.
+            </summary>
+        </member>
+        <member name="F:RedFox.UI.InterfaceTheme.Dark">
+            <summary>
+            The dark theme.
+            </summary>
+        </member>
+        <member name="F:RedFox.UI.InterfaceTheme.Light">
+            <summary>
+            The light theme.
+            </summary>
+        </member>
+        <member name="F:RedFox.UI.InterfaceTheme.HighContrast">
+            <summary>
+            The high contrast theme.
+            </summary>
+        </member>
+        <member name="F:RedFox.UI.InterfaceTheme.System">
+            <summary>
+            Follows the operating system theme and contrast preference.
+            </summary>
+        </member>
+        <member name="T:RedFox.UI.RedFoxUITheme">
+            <summary>
+            Applies an accent colour and font to the RedFox UI theme. Include <c>avares://RedFox.UI/Themes/RedFoxUI.axaml</c> in the application styles first.
+            </summary>
+        </member>
+        <member name="P:RedFox.UI.RedFoxUITheme.HighContrastVariant">
+            <summary>
+            Gets the high contrast theme variant, which falls back to the dark theme for resources it does not override.
+            </summary>
+        </member>
+        <member name="P:RedFox.UI.RedFoxUITheme.DefaultAccent">
+            <summary>
+            Gets the default accent colour.
+            </summary>
+        </member>
+        <member name="M:RedFox.UI.RedFoxUITheme.Apply(Avalonia.Application,Avalonia.Media.Color,System.Double,System.String)">
+            <summary>
+            Writes accent-derived brushes and the optional font into the application resources, overriding the theme defaults.
+            </summary>
+            <param name="application">The application to update.</param>
+            <param name="accent">The accent colour.</param>
+            <param name="tintStrength">How strongly the accent tints toolbars and panel headers, from 0 to 1.</param>
+            <param name="fontFamily">An optional font family name that replaces the default Geist font.</param>
+        </member>
+        <member name="M:RedFox.UI.RedFoxUITheme.ApplyTheme(Avalonia.Application,RedFox.UI.InterfaceTheme)">
+            <summary>
+            Switches the application to the selected interface theme.
+            </summary>
+            <param name="application">The application to update.</param>
+            <param name="theme">The theme to apply.</param>
+        </member>
+        <member name="M:RedFox.UI.RedFoxUITheme.Tint(Avalonia.Media.Color,Avalonia.Media.Color,System.Double)">
+            <summary>
+            Mixes an accent into a surface colour, normalising the accent's saturation and brightness so different accents tint by a similar visible amount.
+            </summary>
+            <param name="surface">The surface colour to tint.</param>
+            <param name="accent">The accent colour.</param>
+            <param name="amount">The tint strength, from 0 (none) to 1.</param>
+            <returns>The opaque tinted colour.</returns>
+        </member>
+    </members>
+</doc>

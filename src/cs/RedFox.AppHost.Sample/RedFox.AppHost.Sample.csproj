@@ -3,14 +3,14 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <OutputType Condition="'$(SampleConsole)' == 'true'">Exe</OutputType>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Product>RedFox AppHost Sample</Product>
     <IsPackable>false</IsPackable>
-    <RedFoxAppHostPacker>$(MSBuildThisFileDirectory)..\RedFox.AppHost.Packer\bin\$(Configuration)\net10.0\RedFox.AppHost.Packer.exe</RedFoxAppHostPacker>
+    <RedFoxAppHostPacker>$(MSBuildThisFileDirectory)..\RedFox.AppHost.Packer\bin\$(Configuration)\net11.0\RedFox.AppHost.Packer.exe</RedFoxAppHostPacker>
   </PropertyGroup>
 
   <ItemGroup>

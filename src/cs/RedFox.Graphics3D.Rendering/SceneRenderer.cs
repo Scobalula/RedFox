@@ -27,14 +27,6 @@ public sealed class SceneRenderer : IDisposable
         RenderFlags.Overlay,
     ];
 
-    private static readonly string[] PreparedMaterialTypeNames =
-    [
-        MaterialRenderHandle.DefaultMaterialTypeName,
-        SkeletonBoneRenderHandle.SkeletonMaterialTypeName,
-        GridRenderHandle.GridMaterialTypeName,
-        SkyboxRenderHandle.SkyboxMaterialTypeName,
-    ];
-
     private static readonly Comparison<MeshRenderHandle> FrontToBack = static (left, right) => left.ViewDistanceSquared.CompareTo(right.ViewDistanceSquared);
     private static readonly Comparison<MeshRenderHandle> BackToFront = static (left, right) => right.ViewDistanceSquared.CompareTo(left.ViewDistanceSquared);
 
@@ -50,7 +42,6 @@ public sealed class SceneRenderer : IDisposable
     private readonly List<MeshRenderHandle> _transparentMeshes = [];
     private readonly List<MeshRenderHandle> _visibleMeshes = [];
     private readonly List<IRenderHandle> _otherHandles = [];
-    private readonly Dictionary<string, IGpuPipelineState> _preparedPipelines = [];
     private RenderFrameContext? _frameContext;
     private IGpuPipelineState? _wireframePipeline;
     private IGpuPipelineState? _normalPipeline;
@@ -126,9 +117,19 @@ public sealed class SceneRenderer : IDisposable
     public bool UseFlatShading { get; set; }
 
     /// <summary>
+    /// Gets or sets which material channel surfaces are drawn with.
+    /// </summary>
+    public MaterialChannel MaterialChannel { get; set; }
+
+    /// <summary>
     /// Gets or sets how mesh wireframes are drawn.
     /// </summary>
     public WireframeMode WireframeMode { get; set; }
+
+    /// <summary>
+    /// Gets or sets the color mesh wireframes are drawn with.
+    /// </summary>
+    public Vector4 WireframeColor { get; set; } = new(0.78f, 0.84f, 0.94f, 1.0f);
 
     /// <summary>
     /// Gets or sets whether vertex normal direction lines are drawn over meshes.
@@ -277,23 +278,41 @@ public sealed class SceneRenderer : IDisposable
         _initialized = true;
     }
 
-    // Builds the built-in material pipelines ahead of the first scene, so their shader compiles happen when the caller chooses.
-    // The renderer holds a reference to each until it is disposed, keeping them in the registry's cache for later handles.
+    /// <summary>
+    /// Compiles the pipelines for every registered mesh material type by drawing them into the default render target.
+    /// </summary>
     public void PreparePipelines()
     {
-        ThrowIfDisposed();
-        if (_preparedPipelines.Count > 0 || _graphicsDevice.MaterialTypes is not IMaterialPipelineProvider pipelineProvider)
+        Scene scene			= new("Pipelines");
+        OrbitCamera camera	= new() { Distance = 4.0f, AspectRatio = 1.0f };
+
+        foreach (string typeName in _graphicsDevice.MaterialTypes.RegisteredNames)
         {
-            return;
+            if (!_graphicsDevice.MaterialTypes.Get(typeName).Descriptor.VertexAttributes.Any(attribute => attribute.Name == "Positions"))
+            {
+                continue;
+            }
+
+            Mesh mesh = scene.RootNode.AddNode(MeshShapeBuilder.Build(MeshShape.Cube, typeName));
+            mesh.Materials = [new Material(typeName) { Type = typeName }];
         }
 
-        foreach (string typeName in PreparedMaterialTypeNames)
+        scene.RootNode.AddNode(new SkeletonBone("Bone"));
+        scene.Skybox.Texture	= new Texture("Skybox") { Data = new RedFox.Imaging.Image(4, 2, ImageFormat.R16G16B16A16Float) };
+        scene.Skybox.Enabled	= true;
+        scene.Skybox.Rotation	= 1.0f;
+        scene.Grid.Enabled		= true;
+
+        camera.ApplyOrbit();
+
+        do
         {
-            if (_graphicsDevice.MaterialTypes.Contains(typeName))
-            {
-                _preparedPipelines[typeName] = pipelineProvider.AcquirePipeline(_graphicsDevice, typeName);
-            }
+            Render(scene, camera.GetView(), 0.0f);
         }
+        while (HasPendingWork);
+
+        SceneRenderResources.Release(_graphicsDevice, scene.Skybox.Texture);
+        ReleaseResources(scene);
     }
 
     /// <summary>
@@ -342,6 +361,7 @@ public sealed class SceneRenderer : IDisposable
         _commandList.SetAmbientColor(AmbientColor);
         _commandList.SetUseViewBasedLighting(UseViewBasedLighting);
         _commandList.SetUseFlatShading(UseFlatShading);
+        _commandList.SetMaterialChannel(MaterialChannel);
         _commandList.SetSkinningMode(SkinningMode);
         _commandList.ResetLights(FallbackLightDirection, FallbackLightColor, FallbackLightIntensity);
 
@@ -368,9 +388,10 @@ public sealed class SceneRenderer : IDisposable
         UpdateSceneRenderHandles(sceneTraversalNodes);
         UpdateSkybox(scene.Skybox, scene);
         UpdateGrid(scene.Grid);
-        CollectVisibleHandles(view, sceneAxis);
 
         bool shadesSurfaces = !UseFlatShading && WireframeMode != WireframeMode.WireOnly;
+        CollectVisibleHandles(view, sceneAxis);
+
         if (shadesSurfaces)
         {
             RenderShadowMaps(scene.Skybox, sceneAxis, view.Position, viewportSize);
@@ -422,6 +443,16 @@ public sealed class SceneRenderer : IDisposable
     /// <param name="scene">The scene whose renderer resources should be released.</param>
     public void ReleaseResources(Scene scene)
     {
+        ReleaseResources(scene, null);
+    }
+
+    /// <summary>
+    /// Releases a scene's renderer resources, keeping the materials used by the next scene.
+    /// </summary>
+    /// <param name="scene">The scene whose renderer resources should be released.</param>
+    /// <param name="nextScene">The scene shown next, if any.</param>
+    public void ReleaseResources(Scene scene, Scene? nextScene)
+    {
         ArgumentNullException.ThrowIfNull(scene);
         _sceneTraversalScene = null;
         _sceneTraversalVersion = -1;
@@ -430,6 +461,16 @@ public sealed class SceneRenderer : IDisposable
         ReleaseSkyboxResources(scene.Skybox);
         ReleaseGridResources(scene.Grid);
         ReleaseResources(scene.RootNode);
+
+        HashSet<SceneNode> keptNodes = nextScene is null ? [] : [.. EnumerateMaterialNodes(nextScene)];
+
+        foreach (SceneNode node in EnumerateMaterialNodes(scene))
+        {
+            if (!keptNodes.Contains(node))
+            {
+                SceneRenderResources.Release(_graphicsDevice, node);
+            }
+        }
     }
 
     /// <summary>
@@ -469,10 +510,23 @@ public sealed class SceneRenderer : IDisposable
         _depthPrepass.Dispose();
         _ambientOcclusionPass.Dispose();
         SceneRenderResources.ReleaseAll(_graphicsDevice);
-        ReleasePreparedPipelines();
+        ReleaseOverlayPipelines();
         _initialized = false;
         _disposed = true;
         GC.SuppressFinalize(this);
+    }
+
+    private static IEnumerable<SceneNode> EnumerateMaterialNodes(Scene scene)
+    {
+        foreach (Material material in scene.EnumerateDescendants<Mesh>().SelectMany(mesh => mesh.Materials ?? []).Distinct())
+        {
+            yield return material;
+
+            foreach (MaterialTextureBinding binding in material.Textures)
+            {
+                yield return binding.Texture;
+            }
+        }
     }
 
     /// <summary>Collects the scene nodes in render traversal order, refreshing the cached list when the scene changes.</summary>
@@ -518,7 +572,7 @@ public sealed class SceneRenderer : IDisposable
             }
         }
 
-        return skybox is { Enabled: true, Texture: { } skyboxTexture } && SceneRenderResources.Get(_graphicsDevice, skyboxTexture)?.HasPendingUploads == true;
+        return skybox.Enabled && SceneRenderResources.Get(_graphicsDevice, skybox)?.HasPendingUploads == true;
     }
 
     private void UpdateSceneRenderHandles(IReadOnlyList<SceneNode> nodes)
@@ -820,7 +874,7 @@ public sealed class SceneRenderer : IDisposable
 
         foreach (MeshRenderHandle meshHandle in _visibleMeshes)
         {
-            meshHandle.RenderWireframe(_commandList, pipeline, WireframeDepthBias, view, projection, sceneAxis, cameraPosition);
+            meshHandle.RenderWireframe(_commandList, pipeline, WireframeDepthBias, WireframeColor, view, projection, sceneAxis, cameraPosition);
         }
     }
 
@@ -892,15 +946,10 @@ public sealed class SceneRenderer : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
     }
 
-    private void ReleasePreparedPipelines()
+    private void ReleaseOverlayPipelines()
     {
         if (_graphicsDevice.MaterialTypes is IMaterialPipelineProvider pipelineProvider)
         {
-            foreach (KeyValuePair<string, IGpuPipelineState> prepared in _preparedPipelines)
-            {
-                pipelineProvider.ReleasePipeline(prepared.Key, prepared.Value);
-            }
-
             if (_normalPipeline is not null)
             {
                 pipelineProvider.ReleasePipeline("Normals", _normalPipeline);
@@ -911,7 +960,6 @@ public sealed class SceneRenderer : IDisposable
             }
         }
 
-        _preparedPipelines.Clear();
         _wireframePipeline	= null;
         _normalPipeline		= null;
     }

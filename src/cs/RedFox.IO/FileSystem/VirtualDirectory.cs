@@ -298,4 +298,21 @@ public sealed class VirtualDirectory
     public override string ToString() => Name;
 
     private static string GetSafeFileName(string name) => name.IndexOfAny(InvalidFileNameChars) < 0 ? name : string.Join('_', name.Split(InvalidFileNameChars));
+
+    public VirtualDirectory AddDirectory(string name)
+    {
+        var directory = new VirtualDirectory(this, name, _syncRoot);
+        _directories[name] = directory;
+        return directory;
+    }
+
+    public VirtualFile AddFile(string fileName, VirtualFile file)
+    {
+        file.Name = fileName;
+        file.Parent = this;
+
+        _files[fileName] = file;
+
+        return file;
+    }
 }

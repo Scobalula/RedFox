@@ -45,10 +45,6 @@ It also includes an OpenGL renderer that can be used in Avalonia and supports me
 
 I/O helpers and extensions including virtual file system classes, SpanReader for high-performant reading from spans, along with inter-process reader/writers, text parsers, and more.
 
-### RedFox.GameExtraction
-
-A game extraction framework along with an Avalonia based UI for parsing game packages/processes in a shared method (heavy WIP).
-
 ### RedFox.AppHost
 
 A .NET launcher with a splash screen that can pack an app into a single compressed exe, see [its README](src/cs/RedFox.AppHost/README.md).

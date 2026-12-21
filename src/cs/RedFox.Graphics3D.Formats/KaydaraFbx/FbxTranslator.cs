@@ -12,6 +12,21 @@ public sealed class FbxTranslator : SceneTranslator
     /// </summary>
     public const string WriteAsciiOption = "KaydaraFbx.WriteAscii";
 
+    /// <summary>
+    /// The <see cref="SceneTranslatorOptions"/> key that overrides <see cref="FbxWriteOptions.Version"/>.
+    /// </summary>
+    public const string VersionOption = "KaydaraFbx.Version";
+
+    /// <summary>
+    /// The <see cref="SceneTranslatorOptions"/> key that overrides <see cref="FbxWriteOptions.WriteAnimations"/>.
+    /// </summary>
+    public const string WriteAnimationsOption = "KaydaraFbx.WriteAnimations";
+
+    /// <summary>
+    /// The <see cref="SceneTranslatorOptions"/> key that overrides <see cref="FbxWriteOptions.WriteMaterials"/>.
+    /// </summary>
+    public const string WriteMaterialsOption = "KaydaraFbx.WriteMaterials";
+
     /// <inheritdoc/>
     public override string Name => "KaydaraFBX";
 
@@ -47,23 +62,15 @@ public sealed class FbxTranslator : SceneTranslator
     /// <inheritdoc/>
     public override void Write(Scene scene, Stream stream, SceneTranslationContext context, CancellationToken? token)
     {
-        FbxDocument document = FbxSceneExporter.Export(context.GetSelection(scene), WriteOptions, context.TargetDirectoryPath);
-        FbxDocumentIO.Write(stream, document, ResolveWriteFormat(context));
-    }
+        FbxWriteOptions options = new()
+        {
+            Version			= context.Options.TryGet(VersionOption, out string? versionText) && int.TryParse(versionText, out int version) ? version : WriteOptions.Version,
+            Format			= WriteOptions.Format,
+            WriteAnimations	= context.Options.TryGet(WriteAnimationsOption, out bool writeAnimations) ? writeAnimations : WriteOptions.WriteAnimations,
+            WriteMaterials	= context.Options.TryGet(WriteMaterialsOption, out bool writeMaterials) ? writeMaterials : WriteOptions.WriteMaterials,
+        };
 
-    /// <summary>
-    /// Resolves the encoding for a write, choosing ASCII when <see cref="WriteAsciiOption"/> is set or the target name ends with <c>.ascii.fbx</c>.
-    /// </summary>
-    /// <param name="context">The translation context of the write.</param>
-    /// <returns>The encoding to write.</returns>
-    public FbxFormat ResolveWriteFormat(SceneTranslationContext context)
-    {
-        if (context.Options.Get<bool>(WriteAsciiOption))
-            return FbxFormat.Ascii;
-
-        if (context.Name.EndsWith(".ascii", StringComparison.OrdinalIgnoreCase) || context.TargetFilePath?.EndsWith(".ascii.fbx", StringComparison.OrdinalIgnoreCase) == true)
-            return FbxFormat.Ascii;
-
-        return WriteOptions.Format;
+        FbxDocument document = FbxSceneExporter.Export(context.GetSelection(scene), options, context.TargetDirectoryPath);
+        FbxDocumentIO.Write(stream, document, context.Options.Get<bool>(WriteAsciiOption));
     }
 }

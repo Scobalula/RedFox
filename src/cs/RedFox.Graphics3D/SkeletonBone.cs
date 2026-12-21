@@ -147,7 +147,7 @@ public class SkeletonBone : SceneNode
         Vector3 min = origin;
         Vector3 max = origin;
 
-        // Mirror the same local-space line construction used by OpenGL bone rendering.
+        // Mirror the same local-space line construction used by the bone line shader.
         float axisSize = MathF.Max(BoneAxisSize, 0.0f);
         if (Parent is not null && Matrix4x4.Invert(GetActiveLocalMatrix(), out Matrix4x4 inverseLocal))
         {
