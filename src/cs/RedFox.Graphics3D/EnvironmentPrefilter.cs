@@ -33,13 +33,14 @@ internal static class EnvironmentPrefilter
             int width = Math.Max(1, panorama.Width >> level);
             int height = Math.Max(1, panorama.Height >> level);
             Vector4[] pixels = new Vector4[width * height];
+            Vector4[] samples = CreateSamples(alpha, source);
 
             Parallel.For(0, height, y =>
             {
                 for (int x = 0; x < width; x++)
                 {
                     Vector3 direction = GetDirection((x + 0.5f) / width, (y + 0.5f) / height);
-                    Vector3 color = level == levels - 1 ? Irradiance(irradianceSource, direction) : Convolve(pyramid, direction, alpha);
+                    Vector3 color = level == levels - 1 ? Irradiance(irradianceSource, direction) : Convolve(pyramid, direction, samples);
                     pixels[y * width + x] = new Vector4(color, 1.0f);
                 }
             });
@@ -103,28 +104,21 @@ internal static class EnvironmentPrefilter
         return pyramid;
     }
 
-    private static Vector3 Convolve(List<(Vector4[] Pixels, int Width, int Height)> pyramid, Vector3 normal, float alpha)
+    // Each sample is a GGX light direction around the normal and the pyramid level matching its footprint at the horizon.
+    // The split-sum approximation assumes the view and normal match the reflection direction.
+    private static Vector4[] CreateSamples(float alpha, Image source)
     {
-        Vector3 up = MathF.Abs(normal.Y) < 0.999f ? Vector3.UnitY : Vector3.UnitX;
-        Vector3 tangent = Vector3.Normalize(Vector3.Cross(up, normal));
-        Vector3 bitangent = Vector3.Cross(normal, tangent);
-
+        List<Vector4> samples = [];
         float alpha2 = alpha * alpha;
-        float texelSolidAngle = (2.0f * MathF.PI / pyramid[0].Width) * (MathF.PI / pyramid[0].Height);
-        Vector3 sum = Vector3.Zero;
-        float weight = 0.0f;
+        float texelSolidAngle = (2.0f * MathF.PI / source.Width) * (MathF.PI / source.Height);
 
-        // The split-sum approximation assumes the view and normal match the reflection direction.
         for (int i = 0; i < SampleCount; i++)
         {
-            float phi = 2.0f * MathF.PI * i / SampleCount;
+            (float sinPhi, float cosPhi) = MathF.SinCos(2.0f * MathF.PI * i / SampleCount);
             float xi = RadicalInverse((uint)i);
             float cosTheta = MathF.Sqrt((1.0f - xi) / (1.0f + (alpha2 - 1.0f) * xi));
             float sinTheta = MathF.Sqrt(MathF.Max(1.0f - cosTheta * cosTheta, 0.0f));
-
-            Vector3 half = (tangent * (sinTheta * MathF.Cos(phi))) + (bitangent * (sinTheta * MathF.Sin(phi))) + (normal * cosTheta);
-            Vector3 light = (2.0f * Vector3.Dot(normal, half) * half) - normal;
-            float nDotL = Vector3.Dot(normal, light);
+            float nDotL = (2.0f * cosTheta * cosTheta) - 1.0f;
 
             if (nDotL <= 0.0f)
                 continue;
@@ -132,11 +126,30 @@ internal static class EnvironmentPrefilter
             float denominator = cosTheta * cosTheta * (alpha2 - 1.0f) + 1.0f;
             float pdf = alpha2 / (MathF.PI * denominator * denominator) * 0.25f;
             float sampleSolidAngle = 1.0f / (SampleCount * pdf + 0.0001f);
-            float sourceSolidAngle = texelSolidAngle * MathF.Max(MathF.Sqrt(MathF.Max(1.0f - light.Y * light.Y, 0.0f)), 0.001f);
-            float lod = MathF.Max(0.5f * MathF.Log2(sampleSolidAngle / sourceSolidAngle) + 1.0f, 0.0f);
+            float lod = 0.5f * MathF.Log2(sampleSolidAngle / texelSolidAngle) + 1.0f;
 
-            sum += Sample(pyramid, light, lod) * nDotL;
-            weight += nDotL;
+            samples.Add(new Vector4(2.0f * cosTheta * sinTheta * cosPhi, 2.0f * cosTheta * sinTheta * sinPhi, nDotL, lod));
+        }
+
+        return [.. samples];
+    }
+
+    private static Vector3 Convolve(List<(Vector4[] Pixels, int Width, int Height)> pyramid, Vector3 normal, Vector4[] samples)
+    {
+        Vector3 up = MathF.Abs(normal.Y) < 0.999f ? Vector3.UnitY : Vector3.UnitX;
+        Vector3 tangent = Vector3.Normalize(Vector3.Cross(up, normal));
+        Vector3 bitangent = Vector3.Cross(normal, tangent);
+        Vector3 sum = Vector3.Zero;
+        float weight = 0.0f;
+
+        foreach (Vector4 sample in samples)
+        {
+            Vector3 light = (tangent * sample.X) + (bitangent * sample.Y) + (normal * sample.Z);
+            float sourceScale = MathF.Max(MathF.Sqrt(MathF.Max(1.0f - light.Y * light.Y, 0.0f)), 0.001f);
+            float lod = MathF.Max(sample.W - 0.5f * MathF.Log2(sourceScale), 0.0f);
+
+            sum += Sample(pyramid, light, lod) * sample.Z;
+            weight += sample.Z;
         }
 
         return weight > 0.0f ? sum / weight : Sample(pyramid, normal, 0.0f);

@@ -12,6 +12,8 @@ namespace RedFox.Graphics3D;
 /// </remarks>
 public static class MeshWelder
 {
+    private const float ExactCellSize = 1f / 64f;
+
     /// <summary>
     /// Welds vertices whose positions and attributes are equal within <paramref name="tolerance"/>.
     /// </summary>
@@ -47,7 +49,7 @@ public static class MeshWelder
         int[] remap = new int[positions.ElementCount];
         List<int> kept = [];
         Dictionary<(int, int, int), List<int>> cells = [];
-        float cellSize = positionTolerance > 0f ? positionTolerance : 1f;
+        float cellSize = positionTolerance > 0f ? positionTolerance : ExactCellSize;
 
         for (int vertex = 0; vertex < positions.ElementCount; vertex++)
         {

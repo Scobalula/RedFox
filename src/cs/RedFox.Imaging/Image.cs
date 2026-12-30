@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using RedFox.Imaging.BlockCompression;
@@ -60,6 +62,11 @@ public sealed class Image
     /// Gets the layout description of this image.
     /// </summary>
     public ImageInfo Info => new(Width, Height, Depth, ArraySize, MipLevels, Format, IsCubemap);
+
+    /// <summary>
+    /// Gets or sets the named extra data stored with the image.
+    /// </summary>
+    public IReadOnlyDictionary<string, byte[]> Metadata { get; set; } = ReadOnlyDictionary<string, byte[]>.Empty;
 
     /// <summary>
     /// Gets the total number of sub-image slices.

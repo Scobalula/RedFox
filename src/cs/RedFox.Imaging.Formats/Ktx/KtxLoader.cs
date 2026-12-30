@@ -1,6 +1,8 @@
 using System;
 using System.Buffers.Binary;
+using System.Collections.Generic;
 using System.IO;
+using System.Text;
 using RedFox.Imaging.Primitives;
 
 namespace RedFox.Imaging.Formats.Ktx;
@@ -21,12 +23,10 @@ internal static class KtxLoader
         if (header.BytesOfKeyValueData > int.MaxValue)
             throw new InvalidDataException($"KTX key/value data size {header.BytesOfKeyValueData} is invalid.");
 
-        Skip(stream, (int)header.BytesOfKeyValueData);
-
-        if (stream.CanSeek && stream.Length - stream.Position < info.CalculateTotalByteCount())
+        if (stream.CanSeek && stream.Length - stream.Position < header.BytesOfKeyValueData + info.CalculateTotalByteCount())
             throw new InvalidDataException("KTX pixel data is truncated.");
 
-        Image image = new(info);
+        Image image = new(info) { Metadata = ReadMetadata(stream, (int)header.BytesOfKeyValueData, swapEndianness) };
 
         for (int mipLevel = 0; mipLevel < mipLevels; mipLevel++)
         {
@@ -119,6 +119,33 @@ internal static class KtxLoader
             throw new InvalidDataException($"Unsupported KTX endianness marker 0x{endianness:X8}.");
 
         return new KtxHeader(endianness, ReadHeaderUInt32(headerBytes, 1, swapEndianness), ReadHeaderUInt32(headerBytes, 2, swapEndianness), ReadHeaderUInt32(headerBytes, 3, swapEndianness), ReadHeaderUInt32(headerBytes, 4, swapEndianness), ReadHeaderUInt32(headerBytes, 5, swapEndianness), ReadHeaderUInt32(headerBytes, 6, swapEndianness), ReadHeaderUInt32(headerBytes, 7, swapEndianness), ReadHeaderUInt32(headerBytes, 8, swapEndianness), ReadHeaderUInt32(headerBytes, 9, swapEndianness), ReadHeaderUInt32(headerBytes, 10, swapEndianness), ReadHeaderUInt32(headerBytes, 11, swapEndianness), ReadHeaderUInt32(headerBytes, 12, swapEndianness));
+    }
+
+    private static Dictionary<string, byte[]> ReadMetadata(Stream stream, int byteCount, bool swapEndianness)
+    {
+        Dictionary<string, byte[]> metadata = [];
+        byte[] buffer = new byte[byteCount];
+        stream.ReadExactly(buffer);
+        ReadOnlySpan<byte> remaining = buffer;
+
+        while (remaining.Length > sizeof(uint))
+        {
+            uint entrySize = ReadHeaderUInt32(remaining, 0, swapEndianness);
+            remaining = remaining[sizeof(uint)..];
+
+            if (entrySize > remaining.Length)
+                break;
+
+            ReadOnlySpan<byte> entry = remaining[..(int)entrySize];
+            int keyLength = entry.IndexOf((byte)0);
+
+            if (keyLength > 0)
+                metadata[Encoding.UTF8.GetString(entry[..keyLength])] = entry[(keyLength + 1)..].ToArray();
+
+            remaining = remaining[Math.Min(entry.Length + GetPadding(entry.Length), remaining.Length)..];
+        }
+
+        return metadata;
     }
 
     private static uint ReadHeaderUInt32(ReadOnlySpan<byte> headerBytes, int fieldIndex, bool swapEndianness)

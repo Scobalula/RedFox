@@ -172,7 +172,7 @@ internal sealed class SkyboxRenderHandle : RenderHandle
     // Materials sample the environment with world directions, so a rotated sky is baked into a copy that is shifted around the panorama.
     private void UpdateRotatedTexture(ICommandList commandList, TextureRenderHandle textureHandle)
     {
-        if (_skybox.Rotation == 0.0f || Texture is not { } source || !_graphicsDevice.SupportsFormat(textureHandle.Format, TextureUsage.Sampled | TextureUsage.RenderTarget))
+        if (_skybox.Rotation == 0.0f || Texture is not { } source || !_graphicsDevice.SupportsFormat(ImageFormat.R16G16B16A16Float, TextureUsage.Sampled | TextureUsage.RenderTarget))
         {
             return;
         }
@@ -182,7 +182,7 @@ internal sealed class SkyboxRenderHandle : RenderHandle
 
         if (_rotatedTexture is null)
         {
-            _rotatedTexture		= _graphicsDevice.CreateTexture(width, height, _mipLevels, textureHandle.Format, TextureUsage.Sampled | TextureUsage.RenderTarget);
+            _rotatedTexture		= _graphicsDevice.CreateTexture(width, height, _mipLevels, ImageFormat.R16G16B16A16Float, TextureUsage.Sampled | TextureUsage.RenderTarget);
             _rotatedTargets		= [.. Enumerable.Range(0, _mipLevels).Select(level => _graphicsDevice.CreateRenderTarget(_rotatedTexture, level))];
             _rotatedComplete	= false;
         }

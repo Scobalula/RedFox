@@ -16,6 +16,9 @@ namespace RedFox.Imaging.BlockCompression;
 public sealed class BC6HCodec(ImageFormat format) : IPixelCodec
 {
     private const int BytesPerBlock = 16;
+    private const int FirstSingleSubsetMode = 10;
+    private const int EndpointPasses = 2;
+    private const int AxisIterations = 4;
 
     // 14 modes (0-indexed). Based on the D3D11/DirectXTex BC6H specification.
     // Modes 0-9: 2 subsets, 3-bit indices.
@@ -248,8 +251,7 @@ public sealed class BC6HCodec(ImageFormat format) : IPixelCodec
 
     /// <summary>
     /// Encodes 16 HDR <see cref="Vector4"/> pixels into a single 16-byte BC6H block.
-    /// Uses mode 11 (11:9:9:9), mode 12 (12:8:8:8), and mode 10 (10:10:10:10) as candidates,
-    /// selecting the mode that produces the lowest error.
+    /// Tries every single-subset mode, from 10 to 16 bits of endpoint precision, and keeps the one with the lowest error.
     /// </summary>
     /// <param name="pixels">The 16 source RGBA pixels (alpha is ignored).</param>
     /// <param name="block">The destination 16-byte span for the compressed block.</param>
@@ -605,35 +607,100 @@ public sealed class BC6HCodec(ImageFormat format) : IPixelCodec
         Span<ushort> bHalf = stackalloc ushort[16];
         ConvertToHalf(pixels, rHalf, gHalf, bHalf, signed);
 
-        Span<byte> bestBlock = stackalloc byte[16];
-        float bestError = float.MaxValue;
-        Span<byte> candidate = stackalloc byte[16];
+        Span<Vector3> points = stackalloc Vector3[16];
 
-        // Mode 10 is the most stable option for the current encoder and avoids
-        // transformed-endpoint wraparound on unsigned HDR gradients.
-        float error = TryEncodeMode10(rHalf, gHalf, bHalf, candidate, signed);
-        bestError = error;
-        candidate.CopyTo(bestBlock);
+        for (int i = 0; i < points.Length; i++)
+            points[i] = new Vector3(ExpandToInterpolationDomain(rHalf[i], signed), ExpandToInterpolationDomain(gHalf[i], signed), ExpandToInterpolationDomain(bHalf[i], signed));
 
-        if (signed && !fastMode)
+        Span<int> indices = stackalloc int[16];
+        int lastMode = fastMode ? FirstSingleSubsetMode : Modes.Length - 1;
+        float bestError = float.PositiveInfinity;
+        (Vector3 start, Vector3 end) = FindEndpoints(points);
+
+        for (int pass = 0; pass < EndpointPasses; pass++)
         {
-            // The transformed 1-subset modes are still worthwhile for signed HDR data,
-            // where negative ranges benefit from the higher endpoint precision.
-            candidate.Clear();
-            error = TryEncodeMode11(rHalf, gHalf, bHalf, candidate, signed);
-            if (error < bestError)
-            {
-                bestError = error;
-                candidate.CopyTo(bestBlock);
-            }
+            for (int mode = FirstSingleSubsetMode; mode <= lastMode; mode++)
+                bestError = TryEncodeSingleSubset(mode, rHalf, gHalf, bHalf, start, end, signed, bestError, indices, block);
 
-            candidate.Clear();
-            error = TryEncodeMode12(rHalf, gHalf, bHalf, candidate, signed);
-            if (error < bestError)
-                candidate.CopyTo(bestBlock);
+            (start, end) = RefineEndpoints(points, indices, start, end);
+        }
+    }
+
+    /// <summary>
+    /// Finds the ends of the line that best follows the block's colors.
+    /// </summary>
+    private static (Vector3 Start, Vector3 End) FindEndpoints(ReadOnlySpan<Vector3> points)
+    {
+        Vector3 mean = Vector3.Zero;
+
+        foreach (Vector3 point in points)
+            mean += point / points.Length;
+
+        Vector3 axis = Vector3.Zero;
+
+        foreach (Vector3 point in points)
+        {
+            if ((point - mean).LengthSquared() > axis.LengthSquared())
+                axis = point - mean;
         }
 
-        bestBlock.CopyTo(block);
+        if (axis == Vector3.Zero)
+            return (mean, mean);
+
+        for (int iteration = 0; iteration < AxisIterations; iteration++)
+        {
+            Vector3 next = Vector3.Zero;
+            axis = Vector3.Normalize(axis);
+
+            foreach (Vector3 point in points)
+                next += (point - mean) * Vector3.Dot(point - mean, axis);
+
+            axis = next;
+        }
+
+        axis = Vector3.Normalize(axis);
+        float minimum = 0.0f;
+        float maximum = 0.0f;
+
+        foreach (Vector3 point in points)
+        {
+            float distance = Vector3.Dot(point - mean, axis);
+            minimum = MathF.Min(minimum, distance);
+            maximum = MathF.Max(maximum, distance);
+        }
+
+        return (mean + (axis * minimum), mean + (axis * maximum));
+    }
+
+    /// <summary>
+    /// Finds the endpoints with the least squared error for the chosen indices.
+    /// </summary>
+    private static (Vector3 Start, Vector3 End) RefineEndpoints(ReadOnlySpan<Vector3> points, ReadOnlySpan<int> indices, Vector3 start, Vector3 end)
+    {
+        float startStart = 0.0f;
+        float startEnd = 0.0f;
+        float endEnd = 0.0f;
+        Vector3 startSum = Vector3.Zero;
+        Vector3 endSum = Vector3.Zero;
+
+        for (int i = 0; i < points.Length; i++)
+        {
+            float endWeight = BC6HPartitionTable.Weights4[indices[i]] / 64.0f;
+            float startWeight = 1.0f - endWeight;
+
+            startStart += startWeight * startWeight;
+            startEnd += startWeight * endWeight;
+            endEnd += endWeight * endWeight;
+            startSum += points[i] * startWeight;
+            endSum += points[i] * endWeight;
+        }
+
+        float determinant = (startStart * endEnd) - (startEnd * startEnd);
+
+        if (determinant < 0.0001f)
+            return (start, end);
+
+        return (((startSum * endEnd) - (endSum * startEnd)) / determinant, ((endSum * startStart) - (startSum * startEnd)) / determinant);
     }
 
     private static void ConvertToHalf(ReadOnlySpan<Vector4> pixels, Span<ushort> rHalf, Span<ushort> gHalf, Span<ushort> bHalf, bool signed)
@@ -671,14 +738,10 @@ public sealed class BC6HCodec(ImageFormat format) : IPixelCodec
         {
             bool neg = value < 0;
             int m = neg ? -value : value;
-            int maxVal = (1 << (epBits - 1)) - 1;
-            int q = (m * maxVal + 0x3FFF) >> 15;
-            q = Math.Min(q, maxVal);
+            int q = m >> (16 - epBits);
             return neg ? -q : q;
         }
-        int umax = (1 << epBits) - 1;
-        int result = (value * umax + 0x7FFF) >> 16;
-        return Math.Clamp(result, 0, umax);
+        return value >> (16 - epBits);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -693,27 +756,11 @@ public sealed class BC6HCodec(ImageFormat format) : IPixelCodec
         if (signed)
         {
             int magnitude = halfValue & 0x7FFF;
-            int expandedMagnitude = (magnitude * 32 + 15) / 31;
+            int expandedMagnitude = (magnitude * 32 + 30) / 31;
             return (halfValue & 0x8000) != 0 ? -expandedMagnitude : expandedMagnitude;
         }
 
-        return (halfValue * 64 + 15) / 31;
-    }
-
-    private static void FindMinMaxEndpoints(ReadOnlySpan<ushort> channel, bool signed, out int minVal, out int maxVal)
-    {
-        int lo = int.MaxValue;
-        int hi = int.MinValue;
-
-        for (int i = 0; i < channel.Length; i++)
-        {
-            int value = ExpandToInterpolationDomain(channel[i], signed);
-            if (value < lo) lo = value;
-            if (value > hi) hi = value;
-        }
-
-        minVal = lo;
-        maxVal = hi;
+        return (halfValue * 64 + 30) / 31;
     }
 
     private static float MeasureBlockError(ReadOnlySpan<ushort> rHalf, ReadOnlySpan<ushort> gHalf, ReadOnlySpan<ushort> bHalf, int rE0, int rE1, int gE0, int gE1, int bE0, int bE1, int epBits, bool transformed, bool signed, ReadOnlySpan<byte> weights, Span<int> bestIndices)
@@ -751,246 +798,65 @@ public sealed class BC6HCodec(ImageFormat format) : IPixelCodec
         return BcSimd.FindBestIndices3Channel(rOriginal, gOriginal, bOriginal, rCandidates[..weights.Length], gCandidates[..weights.Length], bCandidates[..weights.Length], bestIndices);
     }
 
-    // Encodes using mode 11: 5-bit mode (00111), 11:9:9:9, 1 subset, transformed, 4-bit indices.
-    // Layout: mode[4:0]=0..4, rw[9:0]=5..14, gw[9:0]=15..24, bw[9:0]=25..34,
-    //   rx[8:0]=35..43, rw[10]=44, gx[8:0]=45..53, gw[10]=54, bx[8:0]=55..63, bw[10]=64
-    //   Indices: 65..127 (63 bits = 16*4 - 1)
-    private static float TryEncodeMode11(ReadOnlySpan<ushort> rH, ReadOnlySpan<ushort> gH, ReadOnlySpan<ushort> bH, Span<byte> block, bool signed)
+    /// <summary>
+    /// Encodes the block with one of the single-subset modes and keeps it when it beats the best error so far.
+    /// </summary>
+    private static float TryEncodeSingleSubset(int mode, ReadOnlySpan<ushort> rHalf, ReadOnlySpan<ushort> gHalf, ReadOnlySpan<ushort> bHalf, Vector3 start, Vector3 end, bool signed, float bestError, Span<int> bestIndices, Span<byte> block)
     {
-        const int epBits = 11;
-        const int deltaBits = 9;
+        BC6HModeDescriptor info = Modes[mode];
+        Span<int> startValues = stackalloc int[3];
+        Span<int> endValues = stackalloc int[3];
+        int minimum = signed ? -short.MaxValue : 0;
+        int maximum = signed ? short.MaxValue : ushort.MaxValue;
+        int deltaLimit = (1 << (info.DeltaBitsR - 1)) - 1;
 
-        FindMinMaxEndpoints(rH, signed, out int rMin, out int rMax);
-        FindMinMaxEndpoints(gH, signed, out int gMin, out int gMax);
-        FindMinMaxEndpoints(bH, signed, out int bMin, out int bMax);
-
-        int rBase = Quantize(rMin, epBits, signed);
-        int rDelta = Quantize(rMax, epBits, signed);
-        int gBase = Quantize(gMin, epBits, signed);
-        int gDelta = Quantize(gMax, epBits, signed);
-        int bBase = Quantize(bMin, epBits, signed);
-        int bDelta = Quantize(bMax, epBits, signed);
-
-        int mask = (1 << epBits) - 1;
-        int deltaMax = (1 << (deltaBits - 1)) - 1;
-        int deltaMin = -(1 << (deltaBits - 1));
-
-        int rdx = rDelta - rBase;
-        int gdx = gDelta - gBase;
-        int bdx = bDelta - bBase;
-
-        rdx = Math.Clamp(rdx, deltaMin, deltaMax);
-        gdx = Math.Clamp(gdx, deltaMin, deltaMax);
-        bdx = Math.Clamp(bdx, deltaMin, deltaMax);
-
-        int rE1 = (rBase + rdx) & mask;
-        int gE1 = (gBase + gdx) & mask;
-        int bE1 = (bBase + bdx) & mask;
-
-        if (signed)
+        for (int channel = 0; channel < 3; channel++)
         {
-            rE1 = SignExtend(rE1, epBits);
-            gE1 = SignExtend(gE1, epBits);
-            bE1 = SignExtend(bE1, epBits);
+            startValues[channel] = Quantize(Math.Clamp((int)MathF.Round(start[channel]), minimum, maximum), info.EndpointBits, signed);
+            endValues[channel] = Quantize(Math.Clamp((int)MathF.Round(end[channel]), minimum, maximum), info.EndpointBits, signed);
+
+            if (info.Transformed && Math.Abs(endValues[channel] - startValues[channel]) > deltaLimit)
+                return bestError;
         }
 
         Span<int> indices = stackalloc int[16];
-        float error = MeasureBlockError(rH, gH, bH, rBase, rE1, gBase, gE1, bBase, bE1, epBits, true, signed, BC6HPartitionTable.Weights4, indices);
+        float error = MeasureBlockError(rHalf, gHalf, bHalf, startValues[0], endValues[0], startValues[1], endValues[1], startValues[2], endValues[2], info.EndpointBits, info.Transformed, signed, BC6HPartitionTable.Weights4, indices);
 
-        // Ensure anchor index (pixel 0) MSB is 0; swap endpoints if needed.
-        int maxIdx = (1 << 4) - 1;
-        if (indices[0] >= (1 << 3))
-        {
-            (rBase, rE1) = (rE1, rBase);
-            (gBase, gE1) = (gE1, gBase);
-            (bBase, bE1) = (bE1, bBase);
-            for (int i = 0; i < 16; i++)
-                indices[i] = maxIdx - indices[i];
+        if (error >= bestError)
+            return bestError;
 
-            rdx = rE1 - rBase;
-            gdx = gE1 - gBase;
-            bdx = bE1 - bBase;
-            if (rdx < deltaMin || rdx > deltaMax || gdx < deltaMin || gdx > deltaMax || bdx < deltaMin || bdx > deltaMax)
-                return float.PositiveInfinity;
-        }
-        else
+        // The first index is stored without its top bit, so the endpoints swap when it would be set.
+        if (indices[0] >= 8)
         {
-            rdx = Math.Clamp(rdx, deltaMin, deltaMax);
-            gdx = Math.Clamp(gdx, deltaMin, deltaMax);
-            bdx = Math.Clamp(bdx, deltaMin, deltaMax);
+            Span<int> swapped = startValues;
+            startValues = endValues;
+            endValues = swapped;
+
+            for (int i = 0; i < indices.Length; i++)
+                indices[i] = 15 - indices[i];
         }
 
+        indices.CopyTo(bestIndices);
         block.Clear();
-        var writer = new BcnBitWriter(block);
 
-        writer.Write(0b00111, 5);
+        BcnBitWriter writer = new(block);
+        writer.SetBits(0, 0b00011 | ((mode - FirstSingleSubsetMode) << 2), 5);
 
-        int rBaseMask = rBase & mask;
-        writer.SetBits(5, rBaseMask, 10);
-        int gBaseMask = gBase & mask;
-        writer.SetBits(15, gBaseMask, 10);
-        int bBaseMask = bBase & mask;
-        writer.SetBits(25, bBaseMask, 10);
-        writer.SetBits(35, rdx & ((1 << deltaBits) - 1), 9);
-        writer.SetBit(44, (rBaseMask >> 10) & 1);
-        writer.SetBits(45, gdx & ((1 << deltaBits) - 1), 9);
-        writer.SetBit(54, (gBaseMask >> 10) & 1);
-        writer.SetBits(55, bdx & ((1 << deltaBits) - 1), 9);
-        writer.SetBit(64, (bBaseMask >> 10) & 1);
-
-        // Indices: 65..127 (pixel 0 uses 3 bits, rest use 4 bits).
-        int bp = 65;
-        for (int i = 0; i < 16; i++)
+        for (int channel = 0; channel < 3; channel++)
         {
-            int nbits = i == 0 ? 3 : 4;
-            writer.SetBits(bp, indices[i], nbits);
-            bp += nbits;
+            int second = info.Transformed ? endValues[channel] - startValues[channel] : endValues[channel];
+            writer.SetBits(5 + (channel * 10), startValues[channel], 10);
+            writer.SetBits(35 + (channel * 10), second, info.DeltaBitsR);
+
+            // Base bits above the tenth are stored in reverse, ending at the top of the second endpoint's field.
+            for (int bit = 10; bit < info.EndpointBits; bit++)
+                writer.SetBit(54 + (channel * 10) - bit, startValues[channel] >> bit);
         }
 
-        return error;
-    }
+        writer.SetBits(65, indices[0], 3);
 
-    // Mode 12: 5-bit mode (01011), 12:8:8:8, 1 subset, transformed, 4-bit indices.
-    // Layout: mode[4:0], rw[9:0]=5..14, gw[9:0]=15..24, bw[9:0]=25..34,
-    //   rx[7:0]=35..42, rw[11:10]=43..44, gx[7:0]=45..52, gw[11:10]=53..54, bx[7:0]=55..62, bw[11:10]=63..64
-    private static float TryEncodeMode12(ReadOnlySpan<ushort> rH, ReadOnlySpan<ushort> gH, ReadOnlySpan<ushort> bH, Span<byte> block, bool signed)
-    {
-        const int epBits = 12;
-        const int deltaBits = 8;
-
-        FindMinMaxEndpoints(rH, signed, out int rMin, out int rMax);
-        FindMinMaxEndpoints(gH, signed, out int gMin, out int gMax);
-        FindMinMaxEndpoints(bH, signed, out int bMin, out int bMax);
-
-        int rBase = Quantize(rMin, epBits, signed);
-        int rEnd = Quantize(rMax, epBits, signed);
-        int gBase = Quantize(gMin, epBits, signed);
-        int gEnd = Quantize(gMax, epBits, signed);
-        int bBase = Quantize(bMin, epBits, signed);
-        int bEnd = Quantize(bMax, epBits, signed);
-
-        int mask = (1 << epBits) - 1;
-        int deltaMax = (1 << (deltaBits - 1)) - 1;
-        int deltaMin = -(1 << (deltaBits - 1));
-
-        int rdx = Math.Clamp(rEnd - rBase, deltaMin, deltaMax);
-        int gdx = Math.Clamp(gEnd - gBase, deltaMin, deltaMax);
-        int bdx = Math.Clamp(bEnd - bBase, deltaMin, deltaMax);
-
-        int rE1 = (rBase + rdx) & mask;
-        int gE1 = (gBase + gdx) & mask;
-        int bE1 = (bBase + bdx) & mask;
-
-        if (signed)
-        {
-            rE1 = SignExtend(rE1, epBits);
-            gE1 = SignExtend(gE1, epBits);
-            bE1 = SignExtend(bE1, epBits);
-        }
-
-        Span<int> indices = stackalloc int[16];
-        float error = MeasureBlockError(rH, gH, bH, rBase, rE1, gBase, gE1, bBase, bE1, epBits, true, signed, BC6HPartitionTable.Weights4, indices);
-
-        int maxIdx = (1 << 4) - 1;
-        if (indices[0] >= (1 << 3))
-        {
-            (rBase, rE1) = (rE1, rBase);
-            (gBase, gE1) = (gE1, gBase);
-            (bBase, bE1) = (bE1, bBase);
-            for (int i = 0; i < 16; i++)
-                indices[i] = maxIdx - indices[i];
-            rdx = rE1 - rBase;
-            gdx = gE1 - gBase;
-            bdx = bE1 - bBase;
-        }
-        rdx = Math.Clamp(rdx, deltaMin, deltaMax);
-        gdx = Math.Clamp(gdx, deltaMin, deltaMax);
-        bdx = Math.Clamp(bdx, deltaMin, deltaMax);
-
-        block.Clear();
-        var writer = new BcnBitWriter(block);
-
-        writer.Write(0b01011, 5);
-
-        int rBaseMask = rBase & mask;
-        int gBaseMask = gBase & mask;
-        int bBaseMask = bBase & mask;
-
-        writer.SetBits(5, rBaseMask, 10);
-        writer.SetBits(15, gBaseMask, 10);
-        writer.SetBits(25, bBaseMask, 10);
-        writer.SetBits(35, rdx & ((1 << deltaBits) - 1), 8);
-        writer.SetBit(43, (rBaseMask >> 11) & 1);
-        writer.SetBit(44, (rBaseMask >> 10) & 1);
-        writer.SetBits(45, gdx & ((1 << deltaBits) - 1), 8);
-        writer.SetBit(53, (gBaseMask >> 11) & 1);
-        writer.SetBit(54, (gBaseMask >> 10) & 1);
-        writer.SetBits(55, bdx & ((1 << deltaBits) - 1), 8);
-        writer.SetBit(63, (bBaseMask >> 11) & 1);
-        writer.SetBit(64, (bBaseMask >> 10) & 1);
-
-        int bp = 65;
-        for (int i = 0; i < 16; i++)
-        {
-            int nbits = i == 0 ? 3 : 4;
-            writer.SetBits(bp, indices[i], nbits);
-            bp += nbits;
-        }
-
-        return error;
-    }
-
-    // Mode 10: 5-bit mode (00011), 10:10:10:10, 1 subset, non-transformed, 4-bit indices.
-    // Layout: mode[4:0], rw[9:0]=5..14, gw[9:0]=15..24, bw[9:0]=25..34,
-    //   rx[9:0]=35..44, gx[9:0]=45..54, bx[9:0]=55..64
-    private static float TryEncodeMode10(ReadOnlySpan<ushort> rH, ReadOnlySpan<ushort> gH, ReadOnlySpan<ushort> bH, Span<byte> block, bool signed)
-    {
-        const int epBits = 10;
-
-        FindMinMaxEndpoints(rH, signed, out int rMin, out int rMax);
-        FindMinMaxEndpoints(gH, signed, out int gMin, out int gMax);
-        FindMinMaxEndpoints(bH, signed, out int bMin, out int bMax);
-
-        int rE0 = Quantize(rMin, epBits, signed);
-        int rE1 = Quantize(rMax, epBits, signed);
-        int gE0 = Quantize(gMin, epBits, signed);
-        int gE1 = Quantize(gMax, epBits, signed);
-        int bE0 = Quantize(bMin, epBits, signed);
-        int bE1 = Quantize(bMax, epBits, signed);
-
-        Span<int> indices = stackalloc int[16];
-        float error = MeasureBlockError(rH, gH, bH, rE0, rE1, gE0, gE1, bE0, bE1, epBits, false, signed, BC6HPartitionTable.Weights4, indices);
-
-        int maxIdx = (1 << 4) - 1;
-        if (indices[0] >= (1 << 3))
-        {
-            (rE0, rE1) = (rE1, rE0);
-            (gE0, gE1) = (gE1, gE0);
-            (bE0, bE1) = (bE1, bE0);
-            for (int i = 0; i < 16; i++)
-                indices[i] = maxIdx - indices[i];
-        }
-
-        block.Clear();
-        var writer = new BcnBitWriter(block);
-
-        writer.Write(0b00011, 5);
-
-        int mask = (1 << epBits) - 1;
-        writer.SetBits(5, rE0 & mask, 10);
-        writer.SetBits(15, gE0 & mask, 10);
-        writer.SetBits(25, bE0 & mask, 10);
-        writer.SetBits(35, rE1 & mask, 10);
-        writer.SetBits(45, gE1 & mask, 10);
-        writer.SetBits(55, bE1 & mask, 10);
-
-        int bp = 65;
-        for (int i = 0; i < 16; i++)
-        {
-            int nbits = i == 0 ? 3 : 4;
-            writer.SetBits(bp, indices[i], nbits);
-            bp += nbits;
-        }
+        for (int i = 1; i < indices.Length; i++)
+            writer.SetBits(64 + (i * 4), indices[i], 4);
 
         return error;
     }

@@ -1,6 +1,8 @@
 using System;
 using System.Buffers.Binary;
+using System.Collections.Generic;
 using System.IO;
+using System.Text;
 using RedFox.Imaging.Primitives;
 
 namespace RedFox.Imaging.Formats.Ktx;
@@ -18,7 +20,10 @@ internal static class KtxWriter
         int arrayElements = GetArrayElementCount(image);
         int faceCount = image.IsCubemap ? 6 : 1;
 
-        WriteHeader(stream, image, descriptor, arrayElements, faceCount);
+        byte[] metadata = EncodeMetadata(image.Metadata);
+
+        WriteHeader(stream, image, descriptor, arrayElements, faceCount, metadata.Length);
+        stream.Write(metadata);
 
         for (int mipLevel = 0; mipLevel < image.MipLevels; mipLevel++)
         {
@@ -53,6 +58,24 @@ internal static class KtxWriter
         }
     }
 
+    private static byte[] EncodeMetadata(IReadOnlyDictionary<string, byte[]> metadata)
+    {
+        using MemoryStream stream = new();
+
+        foreach ((string key, byte[] value) in metadata)
+        {
+            byte[] keyBytes = Encoding.UTF8.GetBytes(key + '\0');
+            int entrySize = checked(keyBytes.Length + value.Length);
+
+            WriteUInt32(stream, (uint)entrySize);
+            stream.Write(keyBytes);
+            stream.Write(value);
+            WritePadding(stream, GetPadding(entrySize));
+        }
+
+        return stream.ToArray();
+    }
+
     private static void ValidateImage(Image image)
     {
         if (image.IsCubemap && image.ArraySize % 6 != 0)
@@ -73,7 +96,7 @@ internal static class KtxWriter
         return image.ArraySize;
     }
 
-    private static void WriteHeader(Stream stream, Image image, KtxFormatDescriptor descriptor, int arrayElements, int faceCount)
+    private static void WriteHeader(Stream stream, Image image, KtxFormatDescriptor descriptor, int arrayElements, int faceCount, int metadataSize)
     {
         stream.Write(KtxConstants.Identifier);
 
@@ -90,7 +113,7 @@ internal static class KtxWriter
         WriteUInt32(header, 9, image.IsCubemap ? (arrayElements > 1 ? checked((uint)arrayElements) : 0u) : (image.ArraySize > 1 ? checked((uint)image.ArraySize) : 0u));
         WriteUInt32(header, 10, checked((uint)faceCount));
         WriteUInt32(header, 11, checked((uint)image.MipLevels));
-        WriteUInt32(header, 12, 0u);
+        WriteUInt32(header, 12, (uint)metadataSize);
         stream.Write(header);
     }
 
