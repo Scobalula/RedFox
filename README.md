@@ -83,7 +83,7 @@ Please keep in mind some of these libraries aren't directly used in the project,
 | [Opus](https://github.com/xiph/opus) | Opus audio codec (native) | BSD 3-Clause |
 | [Brotli](https://github.com/google/brotli) | AppHost payload decompression (native, statically linked) | MIT |
 | [GDeflate](https://github.com/microsoft/DirectStorage) | GDeflate decompression (native, built on libdeflate) | MIT |
-| [libdeflate](https://github.com/ebiggers/libdeflate) | Deflate implementation underlying GDeflate | MIT |
+| [libdeflate](https://github.com/ebiggers/libdeflate) | Smallest PNG compression (native), and the Deflate implementation underlying GDeflate | MIT |
 | [Cast.NET](https://github.com/Scobalula/Cast.NET) | Cast container format reader/writer | MIT |
 | [CallOfFile](https://github.com/Scobalula/CallOfFile) | Call of Duty export/bin format reader/writer | MIT |
 | [DirectXTex](https://github.com/Microsoft/DirectXTex) | Served as inspiration for Graphics2D | MIT |

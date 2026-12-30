@@ -52,50 +52,33 @@ internal static class PngScanlineProcessor
         int rowBytes = (width * bitsPerPixel + 7) / 8;
         int bytesPerPixel = Math.Max(1, (bitsPerPixel + 7) / 8);
 
-        bool fastMode = rowBytes * height > PngConstants.FullAdaptiveFilterMaxBytes;
-
-        var output = new byte[height * (rowBytes + 1)];
-        var prev = new byte[rowBytes];
-        var filteredCandidate = new byte[rowBytes];
-        var filteredCandidate2 = fastMode ? new byte[rowBytes] : null;
+        var output		= new byte[height * (rowBytes + 1)];
+        var prev		= new byte[rowBytes];
+        var candidate	= new byte[rowBytes];
+        var best		= new byte[rowBytes];
 
         for (int y = 0; y < height; y++)
         {
             var row = scanlines.Slice(y * rowBytes, rowBytes);
+            byte bestFilter = 0;
+            double bestScore = double.MaxValue;
 
-            byte bestFilter;
-
-            if (fastMode)
+            for (byte filter = 0; filter <= 4; filter++)
             {
-                // Large images use a cheaper filter search to avoid O(5 * rowBytes * height) overhead.
-                FilterRow(row, prev, filteredCandidate, bytesPerPixel, 0);
-                FilterRow(row, prev, filteredCandidate2!, bytesPerPixel, 1);
+                FilterRow(row, prev, candidate, bytesPerPixel, filter);
+                double score = MeasureEntropy(candidate);
 
-                long scoreNone = ScoreFilteredRow(filteredCandidate);
-                long scoreSub = ScoreFilteredRow(filteredCandidate2);
-                bestFilter = scoreSub < scoreNone ? (byte)1 : (byte)0;
-            }
-            else
-            {
-                bestFilter = 0;
-                long bestScore = long.MaxValue;
-
-                for (byte filter = 0; filter <= 4; filter++)
+                if (score < bestScore)
                 {
-                    FilterRow(row, prev, filteredCandidate, bytesPerPixel, filter);
-                    long score = ScoreFilteredRow(filteredCandidate);
-
-                    if (score < bestScore)
-                    {
-                        bestScore = score;
-                        bestFilter = filter;
-                    }
+                    bestScore = score;
+                    bestFilter = filter;
+                    (best, candidate) = (candidate, best);
                 }
             }
 
             int dstRow = y * (rowBytes + 1);
             output[dstRow] = bestFilter;
-            FilterRow(row, prev, output.AsSpan(dstRow + 1, rowBytes), bytesPerPixel, bestFilter);
+            best.CopyTo(output, dstRow + 1);
             row.CopyTo(prev);
         }
 
@@ -147,15 +130,27 @@ internal static class PngScanlineProcessor
         }
     }
 
-    public static long ScoreFilteredRow(ReadOnlySpan<byte> row)
+    public static double MeasureEntropy(ReadOnlySpan<byte> row)
     {
-        long score = 0;
-        for (int i = 0; i < row.Length; i++)
+        Span<int> counts = stackalloc int[256];
+        counts.Clear();
+
+        foreach (byte value in row)
         {
-            int v = row[i];
-            score += v < 128 ? v : 256 - v;
+            counts[value]++;
         }
-        return score;
+
+        double entropy = row.Length * Math.Log2(row.Length);
+
+        foreach (int count in counts)
+        {
+            if (count > 0)
+            {
+                entropy -= count * Math.Log2(count);
+            }
+        }
+
+        return entropy;
     }
 
     public static int PaethPredictor(int a, int b, int c)

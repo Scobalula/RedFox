@@ -138,7 +138,7 @@ public sealed class PngImageTranslator : ImageTranslator
     /// <inheritdoc/>
     public override void Write(Stream stream, Image image)
     {
-        WriteEncodedImage(stream, image, fastPathCompressionLevel: CompressionLevel.Fastest, adaptiveCompressionLevel: CompressionLevel.Optimal);
+        WriteEncodedImage(stream, image, fastPathCompressionLevel: CompressionLevel.Fastest, adaptiveCompressionLevel: CompressionLevel.Optimal, allowPalette: true);
     }
 
     /// <inheritdoc/>
@@ -148,7 +148,7 @@ public sealed class PngImageTranslator : ImageTranslator
 
         CompressionLevel compressionLevel = ResolveCompressionLevel(options.Compression, CompressionLevel.Optimal);
         CompressionLevel fastPathCompressionLevel = ResolveCompressionLevel(options.Compression, CompressionLevel.Fastest);
-        WriteEncodedImage(stream, image, fastPathCompressionLevel, compressionLevel);
+        WriteEncodedImage(stream, image, fastPathCompressionLevel, compressionLevel, options.AllowPalette);
     }
 
     /// <inheritdoc/>
@@ -160,7 +160,7 @@ public sealed class PngImageTranslator : ImageTranslator
         return header.Length >= PngConstants.PngSignature.Length && header[..PngConstants.PngSignature.Length].SequenceEqual(PngConstants.PngSignature);
     }
 
-    private static void WriteEncodedImage(Stream stream, Image image, CompressionLevel fastPathCompressionLevel, CompressionLevel adaptiveCompressionLevel)
+    private static void WriteEncodedImage(Stream stream, Image image, CompressionLevel fastPathCompressionLevel, CompressionLevel adaptiveCompressionLevel, bool allowPalette)
     {
         ref readonly var slice = ref image.GetSlice(0, 0, 0);
         int width = slice.Width;
@@ -175,7 +175,7 @@ public sealed class PngImageTranslator : ImageTranslator
 
         var rgba = Rgba8PixelConverter.Extract(slice, image.Format, "PNG");
 
-        if (pixelCount >= PngConstants.FastWriteModeMinPixels)
+        if (pixelCount >= PngConstants.FastWriteModeMinPixels && fastPathCompressionLevel is (CompressionLevel.Fastest or CompressionLevel.NoCompression))
         {
             stream.Write(PngConstants.PngSignature);
             PngChunkWriter.WriteIHDR(stream, width, height, bitDepth: 8, colorType: 6, interlaceMethod: 0);
@@ -188,7 +188,7 @@ public sealed class PngImageTranslator : ImageTranslator
             return;
         }
 
-        var model = PngPixelEncoder.AnalyzeColorModel(rgba, allowPaletteAnalysis: pixelCount <= PngConstants.PaletteAnalysisMaxPixels);
+        var model = PngPixelEncoder.AnalyzeColorModel(rgba, allowPaletteAnalysis: allowPalette && pixelCount <= PngConstants.PaletteAnalysisMaxPixels);
         var selection = PngPixelEncoder.SelectWriteMode(model);
 
         stream.Write(PngConstants.PngSignature);

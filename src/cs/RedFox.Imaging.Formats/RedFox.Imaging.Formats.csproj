@@ -5,6 +5,7 @@
     <PackageDescription>Built-in image formats for RedFox Imaging including DDS, PNG, TGA, TIFF, EXR, KTX, JPEG, and BMP.</PackageDescription>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <AssemblyName>RedFox.Imaging.Formats</AssemblyName>
     <RootNamespace>RedFox.Imaging.Formats</RootNamespace>
@@ -17,6 +18,14 @@
 
   <ItemGroup>
     <ProjectReference Include="..\RedFox.Imaging\RedFox.Imaging.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="runtimes\win-x64\native\libdeflate.dll" Link="libdeflate.dll" CopyToOutputDirectory="PreserveNewest" Pack="true" PackagePath="runtimes\win-x64\native\libdeflate.dll" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\..\..\licenses\LibDeflate-LICENSE" Pack="true" PackagePath="licenses" Visible="false" />
   </ItemGroup>
 
 </Project>

@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.IO.Compression;
+using System.Runtime.InteropServices;
 
 namespace RedFox.Imaging.Formats.Png;
 
@@ -8,8 +9,20 @@ internal static class PngChunkWriter
 {
     public static void WriteCompressedIdat(Stream stream, ReadOnlySpan<byte> data, CompressionLevel compressionLevel)
     {
+        if (compressionLevel == CompressionLevel.SmallestSize && OperatingSystem.IsWindows() && RuntimeInformation.ProcessArchitecture == Architecture.X64)
+        {
+            WriteSmallestIdat(stream, data);
+            return;
+        }
+
+        ZLibCompressionOptions options = new()
+        {
+            CompressionLevel	= GetZLibLevel(compressionLevel),
+            CompressionStrategy	= ZLibCompressionStrategy.Filtered,
+        };
+
         using MemoryStream compressed = new();
-        using (ZLibStream zlib = new(compressed, compressionLevel, leaveOpen: true))
+        using (ZLibStream zlib = new(compressed, options, leaveOpen: true))
         {
             zlib.Write(data);
         }
@@ -92,5 +105,41 @@ internal static class PngChunkWriter
     {
         Span<byte> data = [renderingIntent];
         WriteChunk(stream, "sRGB", data);
+    }
+
+    private static void WriteSmallestIdat(Stream stream, ReadOnlySpan<byte> data)
+    {
+        nint compressor = LibDeflateInterop.AllocateCompressor(12);
+        if (compressor == 0)
+        {
+            throw new OutOfMemoryException("Could not allocate a libdeflate compressor.");
+        }
+
+        try
+        {
+            byte[] compressed	= new byte[checked((int)LibDeflateInterop.GetZLibBound(compressor, (nuint)data.Length))];
+            nuint length		= LibDeflateInterop.CompressZLib(compressor, data, (nuint)data.Length, compressed, (nuint)compressed.Length);
+            if (length == 0)
+            {
+                throw new InvalidOperationException("Could not compress the PNG image data.");
+            }
+
+            WriteChunkSplit(stream, "IDAT", compressed.AsSpan(0, (int)length));
+        }
+        finally
+        {
+            LibDeflateInterop.FreeCompressor(compressor);
+        }
+    }
+
+    private static int GetZLibLevel(CompressionLevel compressionLevel)
+    {
+        return compressionLevel switch
+        {
+            CompressionLevel.NoCompression	=> 0,
+            CompressionLevel.Fastest		=> 1,
+            CompressionLevel.SmallestSize	=> 9,
+            _								=> 6,
+        };
     }
 }

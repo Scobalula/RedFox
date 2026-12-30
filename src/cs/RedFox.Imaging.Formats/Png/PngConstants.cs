@@ -11,6 +11,5 @@ internal static class PngConstants
 
     public const int MaxChunkWriteSize = 64 * 1024;
     public const int PaletteAnalysisMaxPixels = 262_144;
-    public const int FullAdaptiveFilterMaxBytes = 1_048_576;
     public const int FastWriteModeMinPixels = 262_144;
 }

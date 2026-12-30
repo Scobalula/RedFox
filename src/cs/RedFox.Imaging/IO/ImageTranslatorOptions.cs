@@ -19,4 +19,9 @@ public sealed class ImageTranslatorOptions
     /// Gets or sets the preferred number of bits per output channel.
     /// </summary>
     public int? BitsPerChannel { get; set; }
+
+    /// <summary>
+    /// Gets or sets whether images with few colors may be stored with a palette.
+    /// </summary>
+    public bool AllowPalette { get; set; } = true;
 }
