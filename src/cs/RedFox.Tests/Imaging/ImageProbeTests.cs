@@ -13,7 +13,7 @@ public sealed class ImageProbeTests
     {
         ImageTranslatorManager manager = CreateManager();
 
-        Assert.Equal(["BMP", "DDS", "EXR", "JPEG", "KTX", "PNG", "Radiance HDR", "RedFoxImage", "TGA", "TIFF"], manager.Translators.Select(t => t.Name).Order());
+        Assert.Equal(["BMP", "DDS", "EXR", "JPEG", "KTX", "PNG", "QOI", "Radiance HDR", "RedFoxImage", "TGA", "TIFF"], manager.Translators.Select(t => t.Name).Order());
         Assert.All(manager.Translators.Where(t => t.Name != "Radiance HDR"), t => Assert.True(t.CanReadInfo));
     }
 

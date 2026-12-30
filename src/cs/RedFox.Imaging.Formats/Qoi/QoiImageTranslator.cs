@@ -19,7 +19,7 @@ public sealed class QoiImageTranslator : ImageTranslator
     private const byte Mask2   = 0xC0;
 
     /// <inheritdoc/>
-    public override string Name => nameof(QoiImageTranslator);
+    public override string Name => "QOI";
 
     /// <inheritdoc/>
     public override bool CanRead => true;

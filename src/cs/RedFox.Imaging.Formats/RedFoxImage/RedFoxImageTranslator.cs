@@ -13,7 +13,7 @@ public sealed class RedFoxImageTranslator : ImageTranslator
     private const uint Version = 1;
 
     /// <inheritdoc/>
-    public override string Name => nameof(RedFoxImageTranslator);
+    public override string Name => "RedFoxImage";
 
     /// <inheritdoc/>
     public override bool CanRead => true;
